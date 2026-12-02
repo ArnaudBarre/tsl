@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 ### Project-wide rules (experimental)
 
@@ -39,9 +39,7 @@ export default defineConfig({
 });
 ```
 
-`enableProjectWideRulesInIDE` is an experimental new option to enable project-wide reports in the IDE (default to false). The IDE implementation is still a work in progress, and memory leaks or performance issues may occur.
-
-`core/unusedExport` is a new project-wide rule available with this release.
+Project-wide rules only run in the CLI, they are not reported in the IDE. When using TS config references, `aggregate` is called once per project.
 
 ### Other
 

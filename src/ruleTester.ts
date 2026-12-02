@@ -1,10 +1,15 @@
 import ts, { ModuleResolutionKind, NodeFlags, SyntaxKind } from "typescript";
 import type { SourceFile, Visitor } from "./ast.ts";
 import { getContextUtils } from "./getContextUtils.ts";
-import type { AST, Checker, Context, ReportDescriptor, Rule } from "./types.ts";
+import type {
+  AST,
+  Checker,
+  Context,
+  ReportDescriptorWithSourceFile,
+  Rule,
+} from "./types.ts";
 import { visitorEntries } from "./visitorEntries.ts";
 
-// tsl-ignore core/unusedExport
 export function print(...args: any[]) {
   console.log(...args.map((value) => transform(value, new Set())));
 }
@@ -294,7 +299,7 @@ export const ruleTester = <RuleFn extends (options?: any) => Rule<unknown>>({
     const rule = ruleFn(caseProps.options);
     const program = compilerOptionsToProgram.get(caseProps.compilerOptionsKey)!;
     const compilerOptions = program.getCompilerOptions();
-    const reports: ReportDescriptor[] = [];
+    const reports: ReportDescriptorWithSourceFile[] = [];
     const filesData: { sourceFile: SourceFile; data: unknown }[] = [];
     for (const file of caseProps.files) {
       const sourceFile = program.getSourceFile(
@@ -312,7 +317,7 @@ export const ruleTester = <RuleFn extends (options?: any) => Rule<unknown>>({
         compilerOptions,
         utils: getContextUtils(() => program),
         report(descriptor) {
-          reports.push(descriptor);
+          reports.push({ ...descriptor, sourceFile });
         },
         data: undefined,
       };
@@ -422,6 +427,15 @@ export const ruleTester = <RuleFn extends (options?: any) => Rule<unknown>>({
           const sourceFile = program.getSourceFile(
             fileWithError.path,
           ) as unknown as SourceFile;
+          if (got.sourceFile !== sourceFile) {
+            log(
+              " filename",
+              fileWithError.fileName,
+              caseProps.files.find((f) => f.path === got.sourceFile.fileName)
+                ?.fileName ?? got.sourceFile.fileName,
+            );
+            continue;
+          }
           if (expected.line !== undefined) {
             const gotStart = "node" in got ? got.node.getStart() : got.start;
             const gotLine =

@@ -110,6 +110,7 @@ for (const { program, configFile, host } of programs) {
       () => program,
       config ?? { rules: core.all() },
       values.timing,
+      true,
     );
   if (values.timing) {
     console.log(
@@ -200,11 +201,9 @@ for (const { program, configFile, host } of programs) {
     }
   }
 
-  for (const [sourceFile, reports] of getUnusedIgnoreComments({
-    includeProjectWideRules: true,
-  })) {
-    for (const report of reports) {
-      onReport(sourceFile, report, undefined);
+  for (const it of files) {
+    for (const report of getUnusedIgnoreComments(it)) {
+      onReport(it, report, undefined);
     }
   }
 

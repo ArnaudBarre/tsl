@@ -66,13 +66,6 @@ export type Config = {
      */
     rules: Rule<any>[];
   }[];
-  /**
-   * The IDE implementation is still a work in progress,
-   * and memory leaks or performance issues may occur.
-   * @default false
-   * @experimental
-   */
-  enableProjectWideRulesInIDE?: boolean;
 };
 
 export type Rule<Data = undefined> = {

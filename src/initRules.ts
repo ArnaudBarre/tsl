@@ -32,6 +32,8 @@ export const initRules = async (
   getProgram: () => ts.Program,
   config: Config,
   showTiming: boolean,
+  /** Project-wide rules are only supported in the CLI */
+  projectWideRules: boolean,
 ) => {
   const contextUtils = getContextUtils(getProgram);
   const rulesTimingMap: Record<string, number> = {};
@@ -68,27 +70,23 @@ export const initRules = async (
     }
   }
 
-  type RuleWithContext = {
-    rule: Rule<unknown>;
-    context: Context;
-    // Using a record instead of an array for fast update in plugin mode
-    filesForAggregate: Record<
-      string,
-      { sourceFile: SourceFile; data: unknown }
-    >;
-  };
+  const hasProjectWideRules = projectWideRules && allProjectWideRules.size > 0;
+
+  type RuleWithContext = { rule: Rule<unknown>; context: Context };
   const getRulesVisitFnCache = new Map<
-    string /* overridesKey */,
+    string /* overridesKey + onlyProjectWide */,
     ReturnType<typeof getRulesVisitFn>
   >();
   const getRulesVisitFn = (
     fileName: string,
+    onlyProjectWide: boolean,
   ): {
     rulesWithContext: RuleWithContext[];
     visit: (node: AST.AnyNode) => void;
   } => {
     const overridesKey = getOverridesKey(fileName);
-    const cached = getRulesVisitFnCache.get(overridesKey);
+    const cacheKey = `${overridesKey}${onlyProjectWide ? "-projectWide" : ""}`;
+    const cached = getRulesVisitFnCache.get(cacheKey);
     if (cached) return cached;
 
     const rulesMaps: Record<string, Rule<unknown>> = {};
@@ -103,9 +101,9 @@ export const initRules = async (
     const rulesWithContext: RuleWithContext[] = [];
     for (const ruleName in rulesMaps) {
       const rule = rulesMaps[ruleName];
+      if (rule.aggregate ? !projectWideRules : onlyProjectWide) continue;
       rulesWithContext.push({
         rule,
-        filesForAggregate: {},
         context: {
           sourceFile: undefined as unknown as SourceFile,
           get program() {
@@ -167,10 +165,15 @@ export const initRules = async (
     };
 
     const value = { rulesWithContext, visit };
-    getRulesVisitFnCache.set(overridesKey, value);
+    getRulesVisitFnCache.set(cacheKey, value);
     return value;
   };
 
+  // Keyed by rule so that files with different overrides are aggregated together
+  const filesForAggregate = new Map<
+    Rule<unknown>,
+    { sourceFile: SourceFile; data: unknown }[]
+  >();
   const ignoreCommentsMap: Record<
     string,
     IgnoreComment[] | "fileIgnored" | undefined
@@ -198,11 +201,15 @@ export const initRules = async (
       ignoreCommentsMap[sourceFile.fileName] = fileIgnored
         ? "fileIgnored"
         : ignoreComments;
-      const { rulesWithContext, visit } = getRulesVisitFn(sourceFile.fileName);
+      if (fileIgnored && !hasProjectWideRules) return;
+      // Project-wide rules still visit ignored files to collect data (like imports)
+      const { rulesWithContext, visit } = getRulesVisitFn(
+        sourceFile.fileName,
+        fileIgnored,
+      );
       const start = showTiming ? performance.now() : 0;
       const reports: RuleReport[] = [];
       for (const { rule, context } of rulesWithContext) {
-        if (fileIgnored && !rule.aggregate) continue;
         context.sourceFile = sourceFile;
         context.report = (props) => {
           if (fileIgnored) return;
@@ -238,12 +245,14 @@ export const initRules = async (
           rulesTimingMap[report.rule.name] += performance.now() - timingStart;
         }
       }
-      for (const ruleWithContext of rulesWithContext) {
-        if (!ruleWithContext.rule.aggregate) continue;
-        ruleWithContext.filesForAggregate[sourceFile.fileName] = {
-          sourceFile,
-          data: ruleWithContext.context.data,
-        };
+      for (const { rule, context } of rulesWithContext) {
+        if (!rule.aggregate) continue;
+        let files = filesForAggregate.get(rule);
+        if (!files) {
+          files = [];
+          filesForAggregate.set(rule, files);
+        }
+        files.push({ sourceFile, data: context.data });
       }
       if (showTiming) {
         filesTimingMap[sourceFile.fileName] = performance.now() - start;
@@ -259,92 +268,80 @@ export const initRules = async (
         }
         reports.push(report);
       };
-      for (const { rulesWithContext } of getRulesVisitFnCache.values()) {
-        for (const it of rulesWithContext) {
-          if (!it.rule.aggregate) continue;
-          aggregateContext.report = (props) => {
-            const start = "node" in props ? props.node.getStart() : props.start;
-            const line = props.sourceFile
-              .getLineStarts()
-              .findLastIndex((lineStart) => start >= lineStart);
-            const ignoreComments = ignoreCommentsMap[props.sourceFile.fileName];
-            if (ignoreComments === "fileIgnored") return;
-            const ignoreComment = ignoreComments?.find(
-              (comment) =>
-                (!comment.local || comment.line === line)
-                && comment.ruleNames.includes(it.rule.name),
-            );
-            if (ignoreComment) {
-              ignoreComment.used = true;
-              return;
-            }
-            addReport(props.sourceFile as unknown as ts.SourceFile, {
-              type: "rule",
-              rule: it.rule,
-              ...props,
-            });
-          };
-          it.rule.aggregate(
-            aggregateContext,
-            Object.values(it.filesForAggregate),
+      for (const [rule, files] of filesForAggregate) {
+        aggregateContext.report = (props) => {
+          const start = "node" in props ? props.node.getStart() : props.start;
+          const line = props.sourceFile
+            .getLineStarts()
+            .findLastIndex((lineStart) => start >= lineStart);
+          const ignoreComments = ignoreCommentsMap[props.sourceFile.fileName];
+          if (ignoreComments === "fileIgnored") return;
+          const ignoreComment = ignoreComments?.find(
+            (comment) =>
+              (!comment.local || comment.line === line)
+              && comment.ruleNames.includes(rule.name),
           );
-        }
+          if (ignoreComment) {
+            ignoreComment.used = true;
+            return;
+          }
+          addReport(props.sourceFile as unknown as ts.SourceFile, {
+            type: "rule",
+            rule,
+            ...props,
+          });
+        };
+        rule.aggregate?.(aggregateContext, files);
       }
       return map;
     },
-    getUnusedIgnoreComments: (options: {
-      includeProjectWideRules: boolean;
-    }) => {
-      const map = new Map<ts.SourceFile, Report[]>();
-      for (const sourceFile of getProgram().getSourceFiles()) {
-        const comments = ignoreCommentsMap[sourceFile.fileName];
-        if (comments === undefined || comments === "fileIgnored") continue;
-        const reports: Report[] = [];
-        for (const comment of comments) {
-          if (comment.used) continue;
-          if (
-            !options.includeProjectWideRules
-            && comment.ruleNames.some((name) => allProjectWideRules.has(name))
-          ) {
-            // Don't generate false positives reports if project-wide rules didn't run
-            continue;
-          }
-          reports.push({
-            type: "ignore",
-            start: comment.start,
-            end: comment.end,
-            message: "Unused ignore comment",
-            suggestions: () => {
-              const lineStarts = sourceFile.getLineStarts();
-              const lineStart = lineStarts[comment.line - 1];
-              const lineEnd = lineStarts.at(comment.line);
-              const fixLocation = run(() => {
-                const fileText = sourceFile.getFullText();
-                const lineText = fileText.slice(lineStart, lineEnd).trim();
-                const commentText = fileText.slice(comment.start, comment.end);
-                if (lineText === commentText) {
-                  return {
-                    start: lineStart,
-                    length: (lineEnd ?? comment.end) - lineStart,
-                  };
-                }
-                return {
-                  start: comment.start,
-                  length: comment.end - comment.start,
-                };
-              });
-              return [
-                {
-                  message: "Remove unused ignore comment",
-                  changes: [{ ...fixLocation, newText: "" }],
-                },
-              ];
-            },
-          });
+    getUnusedIgnoreComments: (sourceFile: ts.SourceFile) => {
+      const reports: Report[] = [];
+      const comments = ignoreCommentsMap[sourceFile.fileName];
+      if (comments === undefined || comments === "fileIgnored") return reports;
+      for (const comment of comments) {
+        if (comment.used) continue;
+        if (
+          !projectWideRules
+          && comment.ruleNames.some((name) => allProjectWideRules.has(name))
+        ) {
+          // Don't generate false positives reports if project-wide rules didn't run
+          continue;
         }
-        if (reports.length) map.set(sourceFile, reports);
+        reports.push({
+          type: "ignore",
+          start: comment.start,
+          end: comment.end,
+          message: "Unused ignore comment",
+          suggestions: () => {
+            const lineStarts = sourceFile.getLineStarts();
+            const lineStart = lineStarts[comment.line - 1];
+            const lineEnd = lineStarts.at(comment.line);
+            const fixLocation = run(() => {
+              const fileText = sourceFile.getFullText();
+              const lineText = fileText.slice(lineStart, lineEnd).trim();
+              const commentText = fileText.slice(comment.start, comment.end);
+              if (lineText === commentText) {
+                return {
+                  start: lineStart,
+                  length: (lineEnd ?? comment.end) - lineStart,
+                };
+              }
+              return {
+                start: comment.start,
+                length: comment.end - comment.start,
+              };
+            });
+            return [
+              {
+                message: "Remove unused ignore comment",
+                changes: [{ ...fixLocation, newText: "" }],
+              },
+            ];
+          },
+        });
       }
-      return map;
+      return reports;
     },
     timingMaps: showTiming
       ? { Rule: rulesTimingMap, File: filesTimingMap }

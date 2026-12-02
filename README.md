@@ -201,10 +201,6 @@ Like the ignore option, the `files` option test for inclusion against the file p
 
 Redeclared rules (identical name) completely replace the "base" rule, there is no merging of options.
 
-### enableProjectWideRulesInIDE (experimental)
-
-Enable project-wide rules in IDE. The IDE implementation is still a work in progress, and memory leaks or performance issues may occur. Enable and report issues if you encounter any.
-
 ## Ignore comments
 
 Rules reports can be ignored with line comments (ignore next line) or one line block comments (ignore for the whole file).
@@ -314,20 +310,20 @@ export default defineConfig({
 ```
 
 > [!CAUTION]
-> Project-wide rules are currently not supported inside overrides
+> Project-wide rules only run in the CLI, they are not reported in the IDE.
+
+> [!CAUTION]
+> Project-wide rules declared inside overrides are aggregated separately: `aggregate` is called once with the files matching the override, and once with the other files.
+
+> [!CAUTION]
+> When using [TS config references](https://www.typescriptlang.org/docs/handbook/project-references.html), each project is linted with its own TS program, and `aggregate` is called once per project, with only the files of that project. Usages from other projects are not visible.
 
 > [!IMPORTANT]
 > The list of files is only files that were linted. If you need a generated file to be in that list, but you still want to ignore all lint rules inside it, use a top level ignore comment instead of using the ignore option.
 
 ## Core rules
 
-### Exclusive rules
-
-- unusedExport: Detect unused exports (Using experimental project-wide linting)
-
-### From typescript-eslint
-
-Currently, the ported rules are the type-aware lint rules I use from typescript-eslint. If you think more rules should be added, please open an issue, but to reduce the surface, only non-styling type-aware rules will be accepted. Here is the list of [typescript-eslint type aware rules](https://typescript-eslint.io/rules/?=typeInformation) with their status:
+Currently, the list of core rules are the type-aware lint rules I use from typescript-eslint. If you think more rules should be added, please open an issue, but to reduce the surface, only non-styling type-aware rules will be accepted. Here is the list of [typescript-eslint type aware rules](https://typescript-eslint.io/rules/?=typeInformation) with their status:
 
 - await-thenable: ✅ Implemented
 - consistent-return: 🛑 Implementation not planned, you can use `noImplicitReturns` compilerOption
