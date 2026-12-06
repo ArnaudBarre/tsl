@@ -6,6 +6,7 @@ tsl is an extension of tsc for type-aware linting. It's designed to be used in c
 
 - Run type-aware rules [faster](https://github.com/ArnaudBarre/tsl/issues/3) than [typescript-eslint](https://typescript-eslint.io/)
 - Type safe config with custom rules in TypeScript
+- Project-wide rules (experimental)
 - No [IDE caching issue](https://typescript-eslint.io/troubleshooting/faqs/general/#changes-to-one-file-are-not-reflected-when-linting-other-files-in-my-ide)
 - Something missing? Look at the [roadmap](https://github.com/ArnaudBarre/tsl/issues/4) or [open an issue](https://github.com/ArnaudBarre/tsl/issues/new)
 
@@ -270,6 +271,55 @@ export default defineConfig({
   ],
 });
 ```
+
+### Project-wide rules (added in 1.1.0, experimental)
+
+Rules can optionally implement an `aggregate` function that will be called once for all files that have been linted. This allows to implement rules that require cross-file analysis, like detecting circular dependencies.
+
+```ts
+import { type AST, core, defineConfig } from "tsl";
+
+type ImportsData = {
+  imports: { path: string; node: AST.ImportDeclaration }[];
+};
+
+export default defineConfig({
+  rules: [
+    ...core.all(),
+    {
+      name: "org/noCircularDependencies",
+      createData: (): ImportsData => ({ imports: [] }),
+      visitor: {
+        ImportDeclaration(context, node) {
+          context.data.imports.push({ path: toAbsolutePath(node), node });
+        },
+      },
+      aggregate(context, files) {
+        //                ^ { sourceFile: AST.SourceFile; data: ImportsData }[]
+        for (const circularEntry of getCircularDependencies(files)) {
+          context.report({
+            message: "Circular dependency detected",
+            sourceFile: circularEntry.sourceFile,
+            node: circularEntry.data.imports[circularEntry.importIndex].node,
+          });
+        }
+      },
+    },
+  ],
+});
+```
+
+> [!CAUTION]
+> Project-wide rules only run in the CLI, they are not reported in the IDE.
+
+> [!CAUTION]
+> Project-wide rules declared inside overrides are aggregated separately: `aggregate` is called once with the files matching the override, and once with the other files.
+
+> [!CAUTION]
+> When using [TS config references](https://www.typescriptlang.org/docs/handbook/project-references.html), each project is linted with its own TS program, and `aggregate` is called once per project, with only the files of that project. Usages from other projects are not visible.
+
+> [!IMPORTANT]
+> The list of files is only files that were linted. If you need a generated file to be in that list, but you still want to ignore all lint rules inside it, use a top level ignore comment instead of using the ignore option.
 
 ## Core rules
 

@@ -8,7 +8,7 @@ import {
   type TSLDiagnostic,
 } from "./formatDiagnostic.ts";
 import { core } from "./index.ts";
-import { initRules } from "./initRules.ts";
+import { initRules, type Report } from "./initRules.ts";
 import { loadConfig } from "./loadConfig.ts";
 
 const { values } = parseArgs({
@@ -105,11 +105,13 @@ for (const { program, configFile, host } of programs) {
   }
   const configStart = performance.now();
   const { config } = await loadConfig(program.getCurrentDirectory());
-  const { lint, allRules, timingMaps } = await initRules(
-    () => program,
-    config ?? { rules: core.all() },
-    values.timing,
-  );
+  const { lint, allRules, aggregate, getUnusedIgnoreComments, timingMaps } =
+    await initRules(
+      () => program,
+      config ?? { rules: core.all() },
+      values.timing,
+      true,
+    );
   if (values.timing) {
     console.log(
       `Config with ${allRules.size} ${
@@ -149,39 +151,60 @@ for (const { program, configFile, host } of programs) {
 
   const files = program.getSourceFiles();
 
+  const onReport = (
+    sourceFile: ts.SourceFile,
+    r: Report,
+    currentIdx: number | undefined,
+  ) => {
+    if (currentIdx === undefined) {
+      const lastTsDiagnostic = diagnostics.findLastIndex(
+        (d) => d.file === sourceFile,
+      );
+      if (lastTsDiagnostic !== -1) {
+        currentIdx = lastTsDiagnostic + 1;
+      } else {
+        const sortIdx = diagnostics.findIndex((d, i) => {
+          const previousFile = i === 0 ? undefined : diagnostics[i - 1].file;
+          return (
+            d.file !== undefined
+            && sourceFile.fileName < d.file.fileName
+            && (previousFile === undefined
+              || sourceFile.fileName > previousFile.fileName)
+          );
+        });
+        currentIdx = sortIdx === -1 ? diagnostics.length : sortIdx;
+      }
+    } else {
+      currentIdx++;
+    }
+    diagnostics.splice(currentIdx, 0, {
+      file: sourceFile,
+      name: r.type === "rule" ? r.rule.name : "tsl-unused-ignore",
+      message: r.message,
+      start: "node" in r ? r.node.getStart() : r.start,
+      length:
+        "node" in r ? r.node.getEnd() - r.node.getStart() : r.end - r.start,
+    });
+    return currentIdx;
+  };
+
   for (const it of files) {
     let currentIdx: number | undefined = undefined;
     lint(it as unknown as SourceFile, (r) => {
-      if (currentIdx === undefined) {
-        const lastTsDiagnostic = diagnostics.findLastIndex(
-          (d) => d.file === it,
-        );
-        if (lastTsDiagnostic !== -1) {
-          currentIdx = lastTsDiagnostic + 1;
-        } else {
-          const sortIdx = diagnostics.findIndex((d, i) => {
-            const previousFile = i === 0 ? undefined : diagnostics[i - 1].file;
-            return (
-              d.file !== undefined
-              && it.fileName < d.file.fileName
-              && (previousFile === undefined
-                || it.fileName > previousFile.fileName)
-            );
-          });
-          currentIdx = sortIdx === -1 ? diagnostics.length : sortIdx;
-        }
-      } else {
-        currentIdx++;
-      }
-      diagnostics.splice(currentIdx, 0, {
-        file: it,
-        name: r.type === "rule" ? r.rule.name : "tsl-unused-ignore",
-        message: r.message,
-        start: "node" in r ? r.node.getStart() : r.start,
-        length:
-          "node" in r ? r.node.getEnd() - r.node.getStart() : r.end - r.start,
-      });
+      currentIdx = onReport(it, r, currentIdx);
     });
+  }
+
+  for (const [sourceFile, reports] of aggregate()) {
+    for (const report of reports) {
+      onReport(sourceFile, report, undefined);
+    }
+  }
+
+  for (const it of files) {
+    for (const report of getUnusedIgnoreComments(it)) {
+      onReport(it, report, undefined);
+    }
   }
 
   if (values.timing) {

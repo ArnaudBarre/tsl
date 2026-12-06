@@ -2,6 +2,7 @@ import ts from "typescript";
 import type { AnyNode, SourceFile, Visitor } from "./ast.ts";
 import { getContextUtils } from "./getContextUtils.ts";
 import type {
+  AggregateContext,
   AST,
   Checker,
   Config,
@@ -31,6 +32,8 @@ export const initRules = async (
   getProgram: () => ts.Program,
   config: Config,
   showTiming: boolean,
+  /** Project-wide rules are only supported in the CLI */
+  projectWideRules: boolean,
 ) => {
   const contextUtils = getContextUtils(getProgram);
   const rulesTimingMap: Record<string, number> = {};
@@ -51,32 +54,39 @@ export const initRules = async (
   const baseRules = config.rules;
 
   const allRules = new Set<string>();
+  const allProjectWideRules = new Set<string>();
   for (const rule of baseRules) {
     allRules.add(rule.name);
+    if (rule.aggregate) allProjectWideRules.add(rule.name);
     if (showTiming) rulesTimingMap[rule.name] = 0;
   }
   if (config.overrides) {
     for (const override of config.overrides) {
       for (const rule of override.rules) {
         allRules.add(rule.name);
+        if (rule.aggregate) allProjectWideRules.add(rule.name);
         if (showTiming) rulesTimingMap[rule.name] = 0;
       }
     }
   }
 
+  const hasProjectWideRules = projectWideRules && allProjectWideRules.size > 0;
+
   type RuleWithContext = { rule: Rule<unknown>; context: Context };
   const getRulesVisitFnCache = new Map<
-    string /* overridesKey */,
+    string /* overridesKey + onlyProjectWide */,
     ReturnType<typeof getRulesVisitFn>
   >();
   const getRulesVisitFn = (
     fileName: string,
+    onlyProjectWide: boolean,
   ): {
     rulesWithContext: RuleWithContext[];
     visit: (node: AST.AnyNode) => void;
   } => {
     const overridesKey = getOverridesKey(fileName);
-    const cached = getRulesVisitFnCache.get(overridesKey);
+    const cacheKey = `${overridesKey}${onlyProjectWide ? "-projectWide" : ""}`;
+    const cached = getRulesVisitFnCache.get(cacheKey);
     if (cached) return cached;
 
     const rulesMaps: Record<string, Rule<unknown>> = {};
@@ -91,6 +101,7 @@ export const initRules = async (
     const rulesWithContext: RuleWithContext[] = [];
     for (const ruleName in rulesMaps) {
       const rule = rulesMaps[ruleName];
+      if (rule.aggregate ? !projectWideRules : onlyProjectWide) continue;
       rulesWithContext.push({
         rule,
         context: {
@@ -154,8 +165,31 @@ export const initRules = async (
     };
 
     const value = { rulesWithContext, visit };
-    getRulesVisitFnCache.set(overridesKey, value);
+    getRulesVisitFnCache.set(cacheKey, value);
     return value;
+  };
+
+  // Keyed by rule so that files with different overrides are aggregated together
+  const filesForAggregate = new Map<
+    Rule<unknown>,
+    { sourceFile: SourceFile; data: unknown }[]
+  >();
+  const ignoreCommentsMap: Record<
+    string,
+    IgnoreComment[] | "fileIgnored" | undefined
+  > = {};
+  const aggregateContext: AggregateContext = {
+    get checker() {
+      return getProgram().getTypeChecker() as unknown as Checker;
+    },
+    get compilerOptions() {
+      return getProgram().getCompilerOptions();
+    },
+    get program() {
+      return getProgram();
+    },
+    utils: contextUtils,
+    report: undefined as unknown as AggregateContext["report"],
   };
 
   return {
@@ -164,13 +198,21 @@ export const initRules = async (
       if (sourceFile.fileName.includes("node_modules")) return;
       if (config.ignore?.some((p) => sourceFile.fileName.includes(p))) return;
       const { fileIgnored, ignoreComments } = getIgnoreComments(sourceFile);
-      if (fileIgnored) return;
-      const { rulesWithContext, visit } = getRulesVisitFn(sourceFile.fileName);
+      ignoreCommentsMap[sourceFile.fileName] = fileIgnored
+        ? "fileIgnored"
+        : ignoreComments;
+      if (fileIgnored && !hasProjectWideRules) return;
+      // Project-wide rules still visit ignored files to collect data (like imports)
+      const { rulesWithContext, visit } = getRulesVisitFn(
+        sourceFile.fileName,
+        fileIgnored,
+      );
       const start = showTiming ? performance.now() : 0;
       const reports: RuleReport[] = [];
       for (const { rule, context } of rulesWithContext) {
         context.sourceFile = sourceFile;
         context.report = (props) => {
+          if (fileIgnored) return;
           reports.push({ type: "rule", rule, ...props });
         };
         if (rule.createData) {
@@ -186,11 +228,12 @@ export const initRules = async (
       for (const report of reports) {
         const timingStart = showTiming ? performance.now() : 0;
         const start = "node" in report ? report.node.getStart() : report.start;
-        const line =
-          lineStarts.findLastIndex((lineStart) => start >= lineStart) + 1;
+        const line = lineStarts.findLastIndex(
+          (lineStart) => start >= lineStart,
+        );
         const ignoreComment = ignoreComments.find(
           (comment) =>
-            (!comment.local || comment.line === line - 1)
+            (!comment.local || comment.line === line)
             && comment.ruleNames.includes(report.rule.name),
         );
         if (ignoreComment) {
@@ -202,14 +245,76 @@ export const initRules = async (
           rulesTimingMap[report.rule.name] += performance.now() - timingStart;
         }
       }
-      for (const comment of ignoreComments) {
+      for (const { rule, context } of rulesWithContext) {
+        if (!rule.aggregate) continue;
+        let files = filesForAggregate.get(rule);
+        if (!files) {
+          files = [];
+          filesForAggregate.set(rule, files);
+        }
+        files.push({ sourceFile, data: context.data });
+      }
+      if (showTiming) {
+        filesTimingMap[sourceFile.fileName] = performance.now() - start;
+      }
+    },
+    aggregate: () => {
+      const map = new Map<ts.SourceFile, Report[]>();
+      const addReport = (sourceFile: ts.SourceFile, report: Report) => {
+        let reports = map.get(sourceFile);
+        if (!reports) {
+          reports = [];
+          map.set(sourceFile, reports);
+        }
+        reports.push(report);
+      };
+      for (const [rule, files] of filesForAggregate) {
+        aggregateContext.report = (props) => {
+          const start = "node" in props ? props.node.getStart() : props.start;
+          const line = props.sourceFile
+            .getLineStarts()
+            .findLastIndex((lineStart) => start >= lineStart);
+          const ignoreComments = ignoreCommentsMap[props.sourceFile.fileName];
+          if (ignoreComments === "fileIgnored") return;
+          const ignoreComment = ignoreComments?.find(
+            (comment) =>
+              (!comment.local || comment.line === line)
+              && comment.ruleNames.includes(rule.name),
+          );
+          if (ignoreComment) {
+            ignoreComment.used = true;
+            return;
+          }
+          addReport(props.sourceFile as unknown as ts.SourceFile, {
+            type: "rule",
+            rule,
+            ...props,
+          });
+        };
+        rule.aggregate?.(aggregateContext, files);
+      }
+      return map;
+    },
+    getUnusedIgnoreComments: (sourceFile: ts.SourceFile) => {
+      const reports: Report[] = [];
+      const comments = ignoreCommentsMap[sourceFile.fileName];
+      if (comments === undefined || comments === "fileIgnored") return reports;
+      for (const comment of comments) {
         if (comment.used) continue;
-        onReport({
+        if (
+          !projectWideRules
+          && comment.ruleNames.some((name) => allProjectWideRules.has(name))
+        ) {
+          // Don't generate false positives reports if project-wide rules didn't run
+          continue;
+        }
+        reports.push({
           type: "ignore",
           start: comment.start,
           end: comment.end,
           message: "Unused ignore comment",
           suggestions: () => {
+            const lineStarts = sourceFile.getLineStarts();
             const lineStart = lineStarts[comment.line - 1];
             const lineEnd = lineStarts.at(comment.line);
             const fixLocation = run(() => {
@@ -236,9 +341,7 @@ export const initRules = async (
           },
         });
       }
-      if (showTiming) {
-        filesTimingMap[sourceFile.fileName] = performance.now() - start;
-      }
+      return reports;
     },
     timingMaps: showTiming
       ? { Rule: rulesTimingMap, File: filesTimingMap }

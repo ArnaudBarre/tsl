@@ -73,7 +73,7 @@ export const loadConfig = async (
   };
 };
 
-export const findConfigPath = (directory: string) => {
+const findConfigPath = (directory: string) => {
   let dir = directory;
   const { root } = path.parse(dir);
   let configPath: string | undefined = undefined;

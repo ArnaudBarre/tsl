@@ -1,7 +1,7 @@
 import { type FSWatcher, watch } from "node:fs";
 import type { CodeFixAction, Diagnostic, LanguageService } from "typescript";
 import type { SourceFile } from "./ast.ts";
-import { initRules } from "./initRules.ts";
+import { initRules, type Report } from "./initRules.ts";
 import { loadConfig } from "./loadConfig.ts";
 import type { Suggestion } from "./types.ts";
 
@@ -18,6 +18,9 @@ export const getPlugin = async (
 }> => {
   const watchedFiles = new Map<string, FSWatcher>();
   let lint: Awaited<ReturnType<typeof initRules>>["lint"];
+  let getUnusedIgnoreComments: Awaited<
+    ReturnType<typeof initRules>
+  >["getUnusedIgnoreComments"];
   let diagnosticCategory: Diagnostic["category"];
 
   const load = async () => {
@@ -40,8 +43,10 @@ export const getPlugin = async (
       () => languageService.getProgram()!,
       config ?? { rules: [] },
       false,
+      false,
     );
     lint = result.lint;
+    getUnusedIgnoreComments = result.getUnusedIgnoreComments;
     diagnosticCategory =
       config?.diagnosticCategory === "error"
         ? ts.DiagnosticCategory.Error
@@ -76,7 +81,7 @@ export const getPlugin = async (
       return result;
     }
 
-    lint(sourceFile as unknown as SourceFile, (report) => {
+    const onReport = (report: Report) => {
       switch (report.type) {
         case "rule": {
           const { message, rule, suggestions } = report;
@@ -148,7 +153,11 @@ export const getPlugin = async (
           break;
         }
       }
-    });
+    };
+
+    lint(sourceFile as unknown as SourceFile, onReport);
+    for (const report of getUnusedIgnoreComments(sourceFile)) onReport(report);
+
     return result;
   };
 
