@@ -1,6 +1,6 @@
 import ts, { SyntaxKind, TypeFlags } from "typescript";
-import { defineRule } from "../_utils/index.ts";
 import type { AST, Context } from "../../types.ts";
+import { defineRule } from "../_utils/index.ts";
 
 export const messages = {
   unnecessaryTemplateString: "Template string is unnecessary.",

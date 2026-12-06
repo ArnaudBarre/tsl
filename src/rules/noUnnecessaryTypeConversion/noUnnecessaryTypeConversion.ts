@@ -1,8 +1,8 @@
 import ts, { SymbolFlags, SyntaxKind, TypeFlags } from "typescript";
+import type { Context } from "../../types.ts";
 import { getOperatorPrecedenceForNode } from "../_utils/getOperatorPrecedence.ts";
 import { defineRule } from "../_utils/index.ts";
 import { isIdentifierFromDefaultLibrary } from "../_utils/isBuiltinSymbolLike.ts";
-import type { Context } from "../../types.ts";
 
 export const messages = {
   unnecessaryTypeConversion: (params: { violation: string; type: string }) =>

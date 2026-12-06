@@ -1,7 +1,7 @@
 import ts, { SyntaxKind } from "typescript";
-import { defineRule } from "../_utils/index.ts";
 import type { Expression } from "../../ast.ts";
 import type { Context } from "../../types.ts";
+import { defineRule } from "../_utils/index.ts";
 
 export const messages = {
   noArrayDelete:

@@ -8,6 +8,7 @@ import {
   isTypeParameter,
 } from "ts-api-utils";
 import ts, { SyntaxKind, TypeFlags } from "typescript";
+import type { AST, Context } from "../../types.ts";
 import { findTruthinessAssertedArgument } from "../_utils/findTruthinessAssertedArgument.ts";
 import {
   defineRule,
@@ -19,7 +20,6 @@ import {
   isTypeRecurser,
   typeHasFlag,
 } from "../_utils/index.ts";
-import type { AST, Context } from "../../types.ts";
 
 export const messages = {
   alwaysFalsy: "Unnecessary conditional, value is always falsy.",
@@ -651,13 +651,11 @@ function findTypeGuardAssertedArgument(
   }
 
   const { kind, parameterIndex, type } = typePredicateInfo;
-  if (
-    !(
-      (kind === ts.TypePredicateKind.AssertsIdentifier
-        || kind === ts.TypePredicateKind.Identifier)
-      && type != null
-    )
-  ) {
+  if (!(
+    (kind === ts.TypePredicateKind.AssertsIdentifier
+      || kind === ts.TypePredicateKind.Identifier)
+    && type != null
+  )) {
     return undefined;
   }
 

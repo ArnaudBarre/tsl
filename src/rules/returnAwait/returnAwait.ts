@@ -1,7 +1,7 @@
 import { SyntaxKind } from "typescript";
+import type { AST, Context } from "../../types.ts";
 import { addAwait, defineRule, hasModifier } from "../_utils/index.ts";
 import { needsToBeAwaited } from "../_utils/needsToBeAwaited.ts";
-import type { AST, Context } from "../../types.ts";
 
 export const messages = {
   requiredPromiseAwait: "Returned value must be awaited.",

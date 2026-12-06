@@ -1,7 +1,7 @@
 import { isIntrinsicNullType, isIntrinsicUndefinedType } from "ts-api-utils";
 import { SyntaxKind, type Type } from "typescript";
-import { defineRule } from "../_utils/index.ts";
 import type { AST, Context } from "../../types.ts";
+import { defineRule } from "../_utils/index.ts";
 
 export const messages = {
   preferFind: "Prefer .find(...) instead of .filter(...)[0].",

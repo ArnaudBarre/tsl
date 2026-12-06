@@ -1,7 +1,7 @@
 import { isIntrinsicAnyType, isObjectType } from "ts-api-utils";
 import ts, { SyntaxKind, TypeFlags } from "typescript";
-import { defineRule, getTypeName } from "../_utils/index.ts";
 import type { Context } from "../../types.ts";
+import { defineRule, getTypeName } from "../_utils/index.ts";
 
 export type RestrictPlusOperandsOptions = {
   /**

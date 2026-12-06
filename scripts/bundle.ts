@@ -5,12 +5,14 @@ import packageJSON from "../package.json";
 
 await build({
   entry: ["src/index.ts", "src/ruleTester.ts"],
-  dts: { emitDtsOnly: true },
+  dts: { dtsOnly: true },
+  fixedExtension: false,
 });
 
 await build({
   clean: false,
   define: { __VERSION__: `"${packageJSON.version}"` },
+  fixedExtension: false,
   entry: [
     "src/index.ts",
     "src/ruleTester.ts",

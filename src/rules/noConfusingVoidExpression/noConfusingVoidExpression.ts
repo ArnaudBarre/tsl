@@ -1,12 +1,12 @@
 import { getCallSignaturesOfType, isIntrinsicVoidType } from "ts-api-utils";
 import ts, { SyntaxKind, TypeFlags } from "typescript";
+import type { AnyNode } from "../../ast.ts";
+import type { AST, Context, Suggestion } from "../../types.ts";
 import {
   defineRule,
   getParentFunctionNode,
   isLogicalExpression,
 } from "../_utils/index.ts";
-import type { AnyNode } from "../../ast.ts";
-import type { AST, Context, Suggestion } from "../../types.ts";
 
 export const messages = {
   invalidVoidExpr:

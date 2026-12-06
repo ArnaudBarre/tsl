@@ -1,10 +1,10 @@
 {
   "name": "tsl",
-  "description": "An extension of tsc for type-aware linting",
   "version": "1.1.0",
+  "private": true,
+  "description": "An extension of tsc for type-aware linting",
   "license": "MIT",
   "author": "Arnaud Barré (https://github.com/ArnaudBarre)",
-  "private": true,
   "type": "module",
   "scripts": {
     "postinstall": "patch-package && cd dev-plugin && bun link && cd .. && bun link dev-plugin --ignore-scripts",
@@ -14,36 +14,24 @@
     "test": "bun test",
     "build": "bun scripts/bundle.ts && tsc -p tsconfig.dist.json && cd dist && publint",
     "tsl": "bun src/cli-entrypoint.ts",
-    "prettier-all": "bun prettier-ci --write",
-    "prettier-ci": "prettier --cache --check '**/*.{ts,json,md,yml}'",
-    "check": "bun prettier-ci && bun run test && bun tsl && bun run build && bun codegen --check",
+    "format": "oxfmt",
+    "check": "bun format --check && bun run test && bun tsl && bun run build && bun codegen --check",
     "publish": "bun check && cd dist && bun publish"
-  },
-  "prettier": {
-    "experimentalOperatorPosition": "start",
-    "plugins": [
-      "@arnaud-barre/prettier-plugin-sort-imports"
-    ]
-  },
-  "peerDependencies": {
-    "typescript": "~5.8.3 || ~5.9.2 || ~6.0.0"
   },
   "dependencies": {
     "esbuild": "^0.24 || ^0.25 || ^0.26 || ^0.27 || ^0.28",
-    "ts-api-utils": "^2.1.0"
+    "ts-api-utils": "^2.5.0"
   },
   "devDependencies": {
-    "@arnaud-barre/prettier-plugin-sort-imports": "^0.2.1",
-    "@babel/parser": "^7.27.2",
-    "@babel/traverse": "^7.27.1",
-    "@types/babel__generator": "^7.27.0",
-    "@types/babel__traverse": "^7.20.7",
-    "@types/bun": "^1.2.13",
-    "@types/react": "^19.1.4",
-    "patch-package": "^8.0.0",
-    "prettier": "^3.5.3",
-    "publint": "^0.3.12",
-    "tsdown": "^0.12.5",
+    "@types/bun": "^1.4.5",
+    "@types/react": "^19.3.3",
+    "oxfmt": "^0.81.0",
+    "patch-package": "^8.0.1",
+    "publint": "^0.3.25",
+    "tsdown": "^0.23.8",
     "typescript": "~6.0"
+  },
+  "peerDependencies": {
+    "typescript": "~5.8.3 || ~5.9.2 || ~6.0.0"
   }
 }

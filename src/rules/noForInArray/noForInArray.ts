@@ -1,6 +1,6 @@
 import ts, { TypeFlags } from "typescript";
-import { defineRule, isTypeRecurser } from "../_utils/index.ts";
 import type { Context } from "../../types.ts";
+import { defineRule, isTypeRecurser } from "../_utils/index.ts";
 
 export const messages = {
   forInViolation:

@@ -1,7 +1,7 @@
 import { SyntaxKind, type Type, TypeFlags } from "typescript";
-import { defineRule } from "../_utils/index.ts";
 import type { TypeNode } from "../../ast.ts";
 import type { AST, Context } from "../../types.ts";
+import { defineRule } from "../_utils/index.ts";
 
 export const messages = {
   intersection: (params: { type: string; overrideBy: string }) =>

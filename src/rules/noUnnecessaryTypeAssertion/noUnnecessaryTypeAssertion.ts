@@ -1,5 +1,6 @@
 import { isBooleanLiteralType } from "ts-api-utils";
 import ts, { SyntaxKind, TypeFlags } from "typescript";
+import type { AST, Context, Suggestion } from "../../types.ts";
 import {
   defineRule,
   getContextualType,
@@ -7,7 +8,6 @@ import {
   isConstAssertion,
   typeHasFlag,
 } from "../_utils/index.ts";
-import type { AST, Context, Suggestion } from "../../types.ts";
 
 export const messages = {
   contextuallyUnnecessary:

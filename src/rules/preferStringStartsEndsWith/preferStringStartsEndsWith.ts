@@ -1,7 +1,7 @@
 import { SyntaxKind } from "typescript";
+import type { AST, Context, Suggestion } from "../../types.ts";
 import { compareNodes } from "../_utils/compareNodes.ts";
 import { defineRule, getTypeName, isLiteralKind } from "../_utils/index.ts";
-import type { AST, Context, Suggestion } from "../../types.ts";
 
 export const messages = {
   preferStartsWith: "Use 'String#startsWith' instead.",

@@ -1,11 +1,11 @@
 import { isTypeParameter } from "ts-api-utils";
 import ts, { SyntaxKind, TypeFlags } from "typescript";
+import type { AST, Context, Suggestion } from "../../types.ts";
 import {
   defineRule,
   isFunction,
   isLogicalExpression,
 } from "../_utils/index.ts";
-import type { AST, Context, Suggestion } from "../../types.ts";
 
 export const messages = {
   preferOptionalSyntax:

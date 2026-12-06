@@ -1,7 +1,7 @@
 import { isIntrinsicAnyType, isIntrinsicNeverType } from "ts-api-utils";
 import { SyntaxKind, type Type, TypeFlags } from "typescript";
-import { defineRule, getTypeName } from "../_utils/index.ts";
 import type { Context } from "../../types.ts";
+import { defineRule, getTypeName } from "../_utils/index.ts";
 
 export const messages = {
   invalidType: (params: { type: string }) =>

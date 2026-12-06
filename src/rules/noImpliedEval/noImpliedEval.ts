@@ -1,9 +1,9 @@
 import { isSymbolFlagSet } from "ts-api-utils";
 import ts, { SyntaxKind } from "typescript";
-import { defineRule, isReferenceToGlobalFunction } from "../_utils/index.ts";
-import { isBuiltinSymbolLike } from "../_utils/isBuiltinSymbolLike.ts";
 import type { AnyNode } from "../../ast.ts";
 import type { AST, Context } from "../../types.ts";
+import { defineRule, isReferenceToGlobalFunction } from "../_utils/index.ts";
+import { isBuiltinSymbolLike } from "../_utils/isBuiltinSymbolLike.ts";
 
 export const messages = {
   noImpliedEvalError: "Implied eval. Consider passing a function.",

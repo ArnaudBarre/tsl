@@ -7,12 +7,12 @@ import {
   isUnionType,
 } from "ts-api-utils";
 import ts, { SyntaxKind } from "typescript";
+import type { AST, Context } from "../../types.ts";
 import { defineRule, getTypeName } from "../_utils/index.ts";
 import {
   isIdentifierFromDefaultLibrary,
   isSymbolFromDefaultLibrary,
 } from "../_utils/isBuiltinSymbolLike.ts";
-import type { AST, Context } from "../../types.ts";
 
 const defaultStringifications = {
   object: "Object's default stringification format ('[object Object]')",

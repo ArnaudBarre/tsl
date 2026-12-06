@@ -1,6 +1,6 @@
 import ts, { SyntaxKind } from "typescript";
-import { defineRule } from "../_utils/index.ts";
 import type { Context, Suggestion } from "../../types.ts";
+import { defineRule } from "../_utils/index.ts";
 
 export const messages = {
   preferTypeParameter:

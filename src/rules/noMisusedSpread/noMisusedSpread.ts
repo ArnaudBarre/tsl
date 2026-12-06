@@ -5,9 +5,9 @@ import {
   typeConstituents,
 } from "ts-api-utils";
 import ts, { SyntaxKind, TypeFlags } from "typescript";
+import type { AST, Context } from "../../types.ts";
 import { addAwait, defineRule, isTypeRecurser } from "../_utils/index.ts";
 import { isBuiltinSymbolLike } from "../_utils/isBuiltinSymbolLike.ts";
-import type { AST, Context } from "../../types.ts";
 
 export const messages = {
   addAwait: "Add await operator.",

@@ -1,7 +1,7 @@
 import { isIntrinsicUndefinedType } from "ts-api-utils";
 import ts, { SyntaxKind, TypeFlags } from "typescript";
-import { defineRule, requiresQuoting } from "../_utils/index.ts";
 import type { AST, Context, Suggestion } from "../../types.ts";
+import { defineRule, requiresQuoting } from "../_utils/index.ts";
 
 export const messages = {
   addMissingCases: "Add branches for missing cases.",

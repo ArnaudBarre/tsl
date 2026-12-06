@@ -1,5 +1,6 @@
 import { isTrueLiteralType, isTypeParameter } from "ts-api-utils";
 import ts, { SyntaxKind } from "typescript";
+import type { AST, Context, Suggestion } from "../../types.ts";
 import { findTruthinessAssertedArgument } from "../_utils/findTruthinessAssertedArgument.ts";
 import {
   getOperatorPrecedenceForNode,
@@ -11,7 +12,6 @@ import {
   isArrayMethodCallWithPredicate,
   isFunction,
 } from "../_utils/index.ts";
-import type { AST, Context, Suggestion } from "../../types.ts";
 
 export const messages = {
   conditionErrorAny: (p: { context: string }) =>

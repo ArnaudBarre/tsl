@@ -1,6 +1,6 @@
 import { SyntaxKind, TypeFlags } from "typescript";
-import { defineRule, isConstAssertion } from "../_utils/index.ts";
 import type { AST, Context } from "../../types.ts";
+import { defineRule, isConstAssertion } from "../_utils/index.ts";
 
 export const messages = {
   preferNonNullAssertion:

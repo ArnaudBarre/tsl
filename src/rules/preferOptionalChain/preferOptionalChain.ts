@@ -5,6 +5,7 @@ import {
   isStringLiteralType,
 } from "ts-api-utils";
 import { SyntaxKind, TypeFlags } from "typescript";
+import type { AST, Context, ReportDescriptor } from "../../types.ts";
 import { compareNodes } from "../_utils/compareNodes.ts";
 import {
   getOperatorPrecedence,
@@ -17,7 +18,6 @@ import {
   isReferenceToGlobalFunction,
   run,
 } from "../_utils/index.ts";
-import type { AST, Context, ReportDescriptor } from "../../types.ts";
 
 export const messages = {
   optionalChainSuggest: "Change to an optional chain.",

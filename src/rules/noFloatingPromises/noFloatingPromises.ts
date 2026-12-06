@@ -1,4 +1,5 @@
 import ts, { SyntaxKind } from "typescript";
+import type { AST, Context, Suggestion } from "../../types.ts";
 import {
   addAwait,
   defineRule,
@@ -6,7 +7,6 @@ import {
   isLogicalExpression,
   isPromiseLike,
 } from "../_utils/index.ts";
-import type { AST, Context, Suggestion } from "../../types.ts";
 
 const messageBase =
   "Promises must be awaited, end with a call to .catch, or end with a call to .then with a rejection handler.";

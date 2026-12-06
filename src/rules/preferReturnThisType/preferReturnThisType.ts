@@ -1,7 +1,7 @@
 import { isUnionType } from "ts-api-utils";
 import { type InterfaceType, SyntaxKind } from "typescript";
-import { defineRule } from "../_utils/index.ts";
 import type { AST, Context } from "../../types.ts";
+import { defineRule } from "../_utils/index.ts";
 
 export const messages = {
   useThisType: "Use `this` type instead.",

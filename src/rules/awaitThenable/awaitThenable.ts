@@ -4,9 +4,9 @@ import {
   isTypeReference,
 } from "ts-api-utils";
 import { NodeFlags, SyntaxKind, type Type } from "typescript";
+import type { AST, Context } from "../../types.ts";
 import { defineRule } from "../_utils/index.ts";
 import { needsToBeAwaited } from "../_utils/needsToBeAwaited.ts";
-import type { AST, Context } from "../../types.ts";
 
 export const messages = {
   await: 'Unexpected `await` of a non-Promise (non-"Thenable") value.',

@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import { readFileSync, writeFileSync } from "node:fs";
-import { format } from "prettier";
+import { format } from "oxfmt";
 import ts from "typescript";
 
 const path = "node_modules/typescript/lib/typescript.d.ts";
@@ -452,16 +452,12 @@ const writeOrCheck = (path: string, content: string) => {
 
 writeOrCheck(
   "src/ast.ts",
-  await format(typesOutput, { parser: "typescript", printWidth: 125 }),
-);
-
-writeOrCheck(
-  "scripts/kindToNodeTypeMap.ts",
-  `/* Generated */
-export const kindToNodeTypeMap: Record<string, string | undefined> = {
-${visitorNodes.map((n) => `  ${n.kind}: "${n.node}",`).join("\n")}
-};
-`,
+  (
+    await format("src/ast.ts", typesOutput, {
+      parser: "typescript",
+      printWidth: 125,
+    })
+  ).code,
 );
 
 writeOrCheck(

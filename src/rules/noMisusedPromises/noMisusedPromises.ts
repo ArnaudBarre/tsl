@@ -1,5 +1,6 @@
 import { getPropertyOfType, isThenableType } from "ts-api-utils";
 import ts, { SyntaxKind, TypeFlags } from "typescript";
+import type { AST, Context } from "../../types.ts";
 import {
   defineRule,
   hasModifier,
@@ -10,7 +11,6 @@ import {
   isPromiseLike,
   run,
 } from "../_utils/index.ts";
-import type { AST, Context } from "../../types.ts";
 
 export const messages = {
   conditional: "Expected non-Promise value in a boolean conditional.",

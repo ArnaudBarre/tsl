@@ -1,8 +1,8 @@
 import { isIntrinsicAnyType, isIntrinsicUnknownType } from "ts-api-utils";
 import { SyntaxKind, TypeFlags } from "typescript";
+import type { AST } from "../../types.ts";
 import { defineRule } from "../_utils/index.ts";
 import { isBuiltinSymbolLike } from "../_utils/isBuiltinSymbolLike.ts";
-import type { AST } from "../../types.ts";
 
 export const messages = {
   object: "Expected an error object to be thrown.",

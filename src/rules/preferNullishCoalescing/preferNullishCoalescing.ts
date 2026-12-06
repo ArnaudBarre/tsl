@@ -1,11 +1,11 @@
 import ts, { SyntaxKind, TypeFlags } from "typescript";
+import type { EqualityOperator } from "../../ast.ts";
+import type { AST, Context, Suggestion } from "../../types.ts";
 import {
   getOperatorPrecedenceForNode,
   OperatorPrecedence,
 } from "../_utils/getOperatorPrecedence.ts";
 import { defineRule, isLogicalExpression } from "../_utils/index.ts";
-import type { EqualityOperator } from "../../ast.ts";
-import type { AST, Context, Suggestion } from "../../types.ts";
 
 export const messages = {
   preferNullishOverOr: (params: {
@@ -251,13 +251,11 @@ export const preferNullishCoalescing = defineRule(
           }
 
           if (!assignmentExpression) return;
-          if (
-            !(
-              assignmentExpression.kind === SyntaxKind.BinaryExpression
-              && assignmentExpression.operatorToken.kind
-                === SyntaxKind.EqualsToken
-            )
-          ) {
+          if (!(
+            assignmentExpression.kind === SyntaxKind.BinaryExpression
+            && assignmentExpression.operatorToken.kind
+              === SyntaxKind.EqualsToken
+          )) {
             return;
           }
           if (!isMemberAccessLike(assignmentExpression.left)) return;
