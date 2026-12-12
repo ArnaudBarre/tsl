@@ -202,12 +202,10 @@ export const ruleTester = <RuleFn extends (options?: any) => Rule<unknown>>({
     if (current) {
       current.push(...files.map((f) => f.path));
     } else {
-      compilerOptionsToFiles.set(compilerOptionsKey, [
-        ...files.map((f) => f.path),
-        ...compilerOptionsInput.lib.map(
-          (lib) => `node_modules/typescript/lib/lib.${lib}.d.ts`,
-        ),
-      ]);
+      compilerOptionsToFiles.set(
+        compilerOptionsKey,
+        files.map((f) => f.path),
+      );
     }
     cases.push({
       compilerOptionsKey,
@@ -243,8 +241,13 @@ export const ruleTester = <RuleFn extends (options?: any) => Rule<unknown>>({
 
   const compilerOptionsToProgram = new Map<string, ts.Program>();
   for (const [optionsKey, files] of compilerOptionsToFiles.entries()) {
-    const compilerOptionsInput = JSON.parse(optionsKey);
-    const host = ts.createCompilerHost(compilerOptionsInput, true);
+    const compilerOptionsInput = JSON.parse(optionsKey) as ts.CompilerOptions;
+    const compilerOptions: ts.CompilerOptions = {
+      ...compilerOptionsInput,
+      // The compiler API expects lib file names, only tsconfig parsing converts short names
+      lib: compilerOptionsInput.lib?.map((lib) => `lib.${lib}.d.ts`),
+    };
+    const host = ts.createCompilerHost(compilerOptions, true);
     const originalReadFile = host.readFile;
     host.readFile = (file) => {
       if (filesMap.has(file)) return filesMap.get(file);
@@ -254,7 +257,7 @@ export const ruleTester = <RuleFn extends (options?: any) => Rule<unknown>>({
     const program = ts.createProgram(
       [
         domLib,
-        ...(compilerOptionsInput.jsx === ts.JsxEmit.ReactJSX
+        ...(compilerOptions.jsx === ts.JsxEmit.ReactJSX
           ? [
               "node_modules/@types/react/index.d.ts",
               "node_modules/@types/react/jsx-runtime.d.ts",
@@ -262,7 +265,7 @@ export const ruleTester = <RuleFn extends (options?: any) => Rule<unknown>>({
           : []),
         ...files,
       ],
-      compilerOptionsInput,
+      compilerOptions,
       host,
     );
     const emitResult = program.emit();
