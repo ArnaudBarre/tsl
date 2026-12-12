@@ -1,5 +1,5 @@
-import ts, { SyntaxKind, TypeFlags } from "typescript";
-import type { EqualityOperator } from "../../ast.ts";
+import { type EqualityOperator, SyntaxKind } from "typescript/ast";
+import { TypeFlags } from "typescript/sync";
 import type { AST, Context, Suggestion } from "../../types.ts";
 import {
   getOperatorPrecedenceForNode,
@@ -589,11 +589,14 @@ function truthinessEligibleForNullishCoalescing(
   if (
     type.flags !== TypeFlags.Null
     && type.flags !== TypeFlags.Undefined
-    && (type as ts.UnionOrIntersectionType).types.some((t) =>
-      context.utils
-        .intersectionConstituents(t)
-        .some((t) => context.utils.typeHasFlag(t, ignorableFlags)),
-    )
+    && (type.isUnionType() || type.isIntersectionType())
+    && type
+      .getTypes()
+      .some((t) =>
+        context.utils
+          .intersectionConstituents(t)
+          .some((t) => context.utils.typeHasFlag(t, ignorableFlags)),
+      )
   ) {
     return false;
   }

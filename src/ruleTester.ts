@@ -1,9 +1,12 @@
-import ts, { ModuleResolutionKind, NodeFlags, SyntaxKind } from "typescript";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { NodeFlags, SyntaxKind } from "typescript/ast";
+import { API, type Program } from "typescript/sync";
 import type { SourceFile, Visitor } from "./ast.ts";
-import { getContextUtils } from "./getContextUtils.ts";
+import { getChecker, getContextUtils } from "./getContextUtils.ts";
 import type {
   AST,
-  Checker,
   Context,
   ReportDescriptorWithSourceFile,
   Rule,
@@ -66,16 +69,22 @@ const transform = (
 const isNode = (value: object): value is AST.AnyNode =>
   "kind" in value && typeof value.kind === "number";
 
+/** tsconfig.json style compiler options */
+type CompilerOptions = Record<string, unknown> & {
+  lib?: string[];
+  jsx?: string;
+};
+
 type CaseProps<RuleFn extends (options?: unknown) => Rule<unknown>> = {
   /** Parse code as TSX */
   tsx?: boolean;
-  compilerOptions?: ts.CompilerOptions;
+  compilerOptions?: CompilerOptions;
   options?: Parameters<RuleFn>[0];
   code: string;
 };
 type ProjectWideCaseProps<RuleFn extends (options?: unknown) => Rule<unknown>> =
   {
-    compilerOptions?: ts.CompilerOptions;
+    compilerOptions?: CompilerOptions;
     options?: Parameters<RuleFn>[0];
     files: { fileName: `${string}.${"ts" | "tsx"}`; code: string }[];
   };
@@ -98,20 +107,21 @@ type SetupCase<TRule extends (options?: unknown) => Rule<unknown>> = {
 };
 
 const defaultCompilerOptions = {
-  module: ts.ModuleKind.ESNext,
-  lib: ["es2022"],
-  target: ts.ScriptTarget.ESNext,
-  moduleDetection: ts.ModuleDetectionKind.Force,
-  moduleResolution: ModuleResolutionKind.Bundler,
+  module: "esnext",
+  lib: ["es2022", "dom"],
+  target: "esnext",
+  moduleDetection: "force",
+  moduleResolution: "bundler",
   noEmit: true,
   isolatedModules: true,
   skipLibCheck: true,
   strict: true,
   types: [],
-} satisfies ts.CompilerOptions;
+};
 
-const typeFocus = process.argv[2];
-const indexFocus = process.argv[3];
+// node src/rules/foo/foo.test.ts [valid|invalid] [index]
+const typeFocus = process.argv[2] as string | undefined;
+const indexFocus = process.argv[3] as string | undefined;
 
 export type ValidTestCase<TRule extends (options?: any) => Rule<unknown>> =
   | ProjectWideCaseProps<TRule>
@@ -152,8 +162,9 @@ export const ruleTester = <RuleFn extends (options?: any) => Rule<unknown>>({
 }): boolean => {
   let hasError = false;
   const compilerOptionsToFiles = new Map<string, string[]>();
-  const filesMap = new Map<string, string>();
   const cases: SetupCase<RuleFn>[] = [];
+  // Cases are written to disk: the TS 7 API reads files from its own process
+  const root = mkdtempSync(join(tmpdir(), "tsl-rule-tester-"));
 
   const setupCase = (
     caseProps: CaseProps<RuleFn> | ProjectWideCaseProps<RuleFn>,
@@ -171,25 +182,26 @@ export const ruleTester = <RuleFn extends (options?: any) => Rule<unknown>>({
     const files =
       "files" in caseProps
         ? caseProps.files.map((file) => ({
-            path: `${caseFolder}/${file.fileName}`,
+            path: join(root, caseFolder, file.fileName),
             fileName: file.fileName,
             code: file.code,
           }))
         : [
             {
-              path: `${caseFolder}/file.${useTSX ? "tsx" : "ts"}`,
+              path: join(root, caseFolder, `file.${useTSX ? "tsx" : "ts"}`),
               fileName: `file.${useTSX ? "tsx" : "ts"}`,
               code: caseProps.code,
             },
           ];
     for (const file of files) {
-      filesMap.set(file.path, file.code);
+      mkdirSync(dirname(file.path), { recursive: true });
+      writeFileSync(file.path, file.code);
     }
     const compilerOptionsInput =
       caseProps.compilerOptions !== undefined || useTSX
         ? {
             ...defaultCompilerOptions,
-            jsx: useTSX ? ts.JsxEmit.ReactJSX : undefined,
+            ...(useTSX ? { jsx: "react-jsx" } : {}),
             ...caseProps.compilerOptions,
             lib: [
               ...defaultCompilerOptions.lib,
@@ -239,61 +251,42 @@ export const ruleTester = <RuleFn extends (options?: any) => Rule<unknown>>({
     setupCase(invalidCase, false, index, errors);
   }
 
-  const compilerOptionsToProgram = new Map<string, ts.Program>();
+  const api = new API({ cwd: root });
+  const compilerOptionsToProgram = new Map<string, Program>();
   for (const [optionsKey, files] of compilerOptionsToFiles.entries()) {
-    const compilerOptionsInput = JSON.parse(optionsKey) as ts.CompilerOptions;
-    const compilerOptions: ts.CompilerOptions = {
-      ...compilerOptionsInput,
-      // The compiler API expects lib file names, only tsconfig parsing converts short names
-      lib: compilerOptionsInput.lib?.map((lib) => `lib.${lib}.d.ts`),
-    };
-    const host = ts.createCompilerHost(compilerOptions, true);
-    const originalReadFile = host.readFile;
-    host.readFile = (file) => {
-      if (filesMap.has(file)) return filesMap.get(file);
-      return originalReadFile(file);
-    };
-    const domLib = "node_modules/typescript/lib/lib.dom.d.ts";
-    const program = ts.createProgram(
-      [
-        domLib,
-        ...(compilerOptions.jsx === ts.JsxEmit.ReactJSX
-          ? [
-              "node_modules/@types/react/index.d.ts",
-              "node_modules/@types/react/jsx-runtime.d.ts",
-            ]
-          : []),
-        ...files,
-      ],
-      compilerOptions,
-      host,
+    const compilerOptions = JSON.parse(optionsKey) as CompilerOptions;
+    const reactTypes =
+      compilerOptions.jsx !== undefined
+        ? [
+            resolve("node_modules/@types/react/index.d.ts"),
+            resolve("node_modules/@types/react/jsx-runtime.d.ts"),
+          ]
+        : [];
+    const parsed = api.parseJsonConfigFileContent(
+      { compilerOptions, files: [...reactTypes, ...files] },
+      { configDirectory: root },
     );
-    const emitResult = program.emit();
-    if (indexFocus) {
-      const allDiagnostics = ts
-        .getPreEmitDiagnostics(program)
-        .concat(emitResult.diagnostics);
-      allDiagnostics.forEach((diagnostic) => {
-        if (diagnostic.file) {
-          let { line, character } = ts.getLineAndCharacterOfPosition(
-            diagnostic.file,
-            diagnostic.start!,
-          );
-          let message = ts.flattenDiagnosticMessageText(
-            diagnostic.messageText,
-            "\n",
-          );
-          console.log(
-            `${diagnostic.file.fileName} (${line + 1},${
-              character + 1
-            }): ${message}`,
-          );
+    if (parsed.errors.length) {
+      throw new Error(parsed.errors.map((e) => e.text).join("\n"));
+    }
+    const program = api.createProgram(parsed.fileNames, parsed.options);
+    if (indexFocus !== undefined) {
+      for (const d of [
+        ...program.getSyntacticDiagnostics(),
+        ...program.getSemanticDiagnostics(),
+      ]) {
+        if (d.fileName === undefined) {
+          console.log(d.text);
         } else {
+          const sourceFile = program.getSourceFile(d.fileName)!;
+          const { line, character } = sourceFile.getLineAndCharacterOfPosition(
+            d.pos,
+          );
           console.log(
-            ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
+            `${d.fileName} (${line + 1},${character + 1}): ${d.text}`,
           );
         }
-      });
+      }
     }
     compilerOptionsToProgram.set(optionsKey, program);
   }
@@ -302,6 +295,7 @@ export const ruleTester = <RuleFn extends (options?: any) => Rule<unknown>>({
     const rule = ruleFn(caseProps.options);
     const program = compilerOptionsToProgram.get(caseProps.compilerOptionsKey)!;
     const compilerOptions = program.getCompilerOptions();
+    const checker = getChecker(program);
     const reports: ReportDescriptorWithSourceFile[] = [];
     const filesData: { sourceFile: SourceFile; data: unknown }[] = [];
     for (const file of caseProps.files) {
@@ -311,14 +305,9 @@ export const ruleTester = <RuleFn extends (options?: any) => Rule<unknown>>({
       const context: Context = {
         sourceFile,
         program,
-        get checker() {
-          return program.getTypeChecker() as unknown as Checker;
-        },
-        get rawChecker() {
-          return program.getTypeChecker();
-        },
+        checker,
         compilerOptions,
-        utils: getContextUtils(() => program),
+        utils: getContextUtils(program),
         report(descriptor) {
           reports.push({ ...descriptor, sourceFile });
         },
@@ -330,8 +319,7 @@ export const ruleTester = <RuleFn extends (options?: any) => Rule<unknown>>({
         if (nodeType) {
           rule.visitor[nodeType]?.(context, node as any);
         }
-        // @ts-expect-error
-        node.forEachChild(visit);
+        node.forEachChild(visit as (node: unknown) => void);
         if (nodeType) {
           rule.visitor[`${nodeType}_exit` as keyof Visitor]?.(
             context,
@@ -345,9 +333,9 @@ export const ruleTester = <RuleFn extends (options?: any) => Rule<unknown>>({
     rule.aggregate?.(
       {
         program,
-        checker: program.getTypeChecker() as unknown as Checker,
+        checker,
         compilerOptions,
-        utils: getContextUtils(() => program),
+        utils: getContextUtils(program),
         report(descriptor) {
           reports.push(descriptor);
         },
@@ -544,5 +532,7 @@ export const ruleTester = <RuleFn extends (options?: any) => Rule<unknown>>({
     }
   }
 
+  api.close();
+  rmSync(root, { recursive: true, force: true });
   return hasError;
 };

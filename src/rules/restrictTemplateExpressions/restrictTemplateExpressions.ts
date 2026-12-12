@@ -1,7 +1,8 @@
-import { isIntrinsicAnyType, isIntrinsicNeverType } from "ts-api-utils";
-import { SyntaxKind, type Type, TypeFlags } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import { type Type, TypeFlags } from "typescript/sync";
 import type { Context } from "../../types.ts";
 import { defineRule, getTypeName } from "../_utils/index.ts";
+import { isIntrinsicAnyType, isIntrinsicNeverType } from "../_utils/types.ts";
 
 export const messages = {
   invalidType: (params: { type: string }) =>
@@ -120,12 +121,16 @@ export const restrictTemplateExpressions = defineRule(
     );
 
     function recursivelyCheckType(context: Context, innerType: Type): boolean {
-      if (innerType.isUnion()) {
-        return innerType.types.every((t) => recursivelyCheckType(context, t));
+      if (innerType.isUnionType()) {
+        return innerType
+          .getTypes()
+          .every((t) => recursivelyCheckType(context, t));
       }
 
-      if (innerType.isIntersection()) {
-        return innerType.types.some((t) => recursivelyCheckType(context, t));
+      if (innerType.isIntersectionType()) {
+        return innerType
+          .getTypes()
+          .some((t) => recursivelyCheckType(context, t));
       }
 
       return (

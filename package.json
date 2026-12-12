@@ -1,25 +1,22 @@
 {
   "name": "tsl",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "An extension of tsc for type-aware linting",
+  "description": "An extension of tsc for type-aware linting, on the TypeScript 7 API",
   "license": "MIT",
   "author": "Arnaud Barré (https://github.com/ArnaudBarre)",
   "type": "module",
   "scripts": {
-    "postinstall": "cd dev-plugin && bun link && cd .. && bun link dev-plugin --ignore-scripts",
-    "dev": "esbuild --bundle dev-plugin/index.ts --outfile=dev-plugin/index.js --platform=node --format=cjs --external:esbuild --watch",
-    "codegen": "bun scripts/codegen.ts",
+    "codegen": "node scripts/codegen.ts",
     "test": "node --test 'src/**/*.test.ts'",
-    "build": "bun scripts/bundle.ts && tsc -p tsconfig.dist.json && cd dist && publint",
-    "tsl": "bun src/cli-entrypoint.ts",
+    "build": "node scripts/bundle.ts && tsc -p tsconfig.dist.json && cd dist && publint",
+    "tsl": "node src/cli-entrypoint.ts",
     "format": "oxfmt",
     "check": "bun format --check && bun run test && bun tsl && bun run build && bun codegen --check",
     "publish": "bun check && cd dist && bun publish"
   },
   "dependencies": {
-    "esbuild": "^0.24 || ^0.25 || ^0.26 || ^0.27 || ^0.28",
-    "ts-api-utils": "^2.5.0"
+    "esbuild": "^0.24 || ^0.25 || ^0.26 || ^0.27 || ^0.28"
   },
   "devDependencies": {
     "@types/node": "^24.12.2",
@@ -27,9 +24,9 @@
     "oxfmt": "^0.81.0",
     "publint": "^0.3.25",
     "tsdown": "^0.23.8",
-    "typescript": "~6.0"
+    "typescript": "7.1.1-rc"
   },
   "peerDependencies": {
-    "typescript": "~5.8.3 || ~5.9.2 || ~6.0.0"
+    "typescript": "~7.1.0-rc || ~7.1.1-rc"
   }
 }

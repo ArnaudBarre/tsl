@@ -1,12 +1,12 @@
-import {
-  getWellKnownSymbolPropertyOfType,
-  isIntrinsicAnyType,
-  isTypeReference,
-} from "ts-api-utils";
-import { NodeFlags, SyntaxKind, type Type } from "typescript";
+import { NodeFlags, SyntaxKind } from "typescript/ast";
+import type { Type } from "typescript/sync";
 import type { AST, Context } from "../../types.ts";
 import { defineRule } from "../_utils/index.ts";
 import { needsToBeAwaited } from "../_utils/needsToBeAwaited.ts";
+import {
+  getWellKnownSymbolPropertyOfType,
+  isIntrinsicAnyType,
+} from "../_utils/types.ts";
 
 export const messages = {
   await: 'Unexpected `await` of a non-Promise (non-"Thenable") value.',
@@ -84,13 +84,7 @@ export const awaitThenable = defineRule(() => ({
 
         const asyncIteratorSymbol = context.utils
           .unionConstituents(type)
-          .some((t) =>
-            getWellKnownSymbolPropertyOfType(
-              t,
-              "asyncIterator",
-              context.checker,
-            ),
-          );
+          .some((t) => getWellKnownSymbolPropertyOfType(t, "asyncIterator"));
 
         if (!asyncIteratorSymbol) {
           context.report({
@@ -119,11 +113,8 @@ export const awaitThenable = defineRule(() => ({
             .unionConstituents(type)
             .some(
               (typePart) =>
-                getWellKnownSymbolPropertyOfType(
-                  typePart,
-                  "asyncDispose",
-                  context.checker,
-                ) != null,
+                getWellKnownSymbolPropertyOfType(typePart, "asyncDispose")
+                != null,
             );
 
           if (!hasAsyncDisposeSymbol) {
@@ -181,7 +172,7 @@ function getValueTypesOfArrayLike(
   }
 
   // `Iterable<...>`
-  if (isTypeReference(type)) {
+  if (type.isTypeReference()) {
     return context.checker.getTypeArguments(type).slice(0, 1);
   }
 

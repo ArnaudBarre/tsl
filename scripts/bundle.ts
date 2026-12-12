@@ -1,7 +1,7 @@
 import { execSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { build } from "tsdown";
-import packageJSON from "../package.json";
+import packageJSON from "../package.json" with { type: "json" };
 
 await build({
   entry: ["src/index.ts", "src/ruleTester.ts"],
@@ -20,16 +20,6 @@ await build({
     "src/cli.ts",
   ],
 });
-
-await build({
-  clean: false,
-  format: "cjs",
-  entry: { "plugin/index": "src/plugin-entrypoint.ts" },
-});
-writeFileSync(
-  "dist/plugin/package.json",
-  JSON.stringify({ name: "tsl-plugin", main: "index.cjs" }, null, 2),
-);
 
 execSync("cp -r LICENSE README.md src/patches dist/");
 

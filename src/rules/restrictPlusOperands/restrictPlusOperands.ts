@@ -1,7 +1,8 @@
-import { isIntrinsicAnyType, isObjectType } from "ts-api-utils";
-import ts, { SyntaxKind, TypeFlags } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import { type Type, TypeFlags } from "typescript/sync";
 import type { Context } from "../../types.ts";
 import { defineRule, getTypeName } from "../_utils/index.ts";
+import { isIntrinsicAnyType } from "../_utils/types.ts";
 
 export type RestrictPlusOperandsOptions = {
   /**
@@ -209,8 +210,10 @@ export const restrictPlusOperands = defineRule(
   },
 );
 
-function isDeeplyObjectType(context: Context, type: ts.Type): boolean {
-  return type.isIntersection()
+const isObjectType = (type: Type): boolean => type.isObjectType();
+
+function isDeeplyObjectType(context: Context, type: Type): boolean {
+  return type.isIntersectionType()
     ? context.utils.intersectionConstituents(type).every(isObjectType)
     : context.utils.unionConstituents(type).every(isObjectType);
 }

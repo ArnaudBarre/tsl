@@ -1,5 +1,5 @@
-import { isTrueLiteralType, isTypeParameter } from "ts-api-utils";
-import ts, { SyntaxKind } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import { type Type, TypeFlags } from "typescript/sync";
 import type { AST, Context, Suggestion } from "../../types.ts";
 import { findTruthinessAssertedArgument } from "../_utils/findTruthinessAssertedArgument.ts";
 import {
@@ -12,6 +12,7 @@ import {
   isArrayMethodCallWithPredicate,
   isFunction,
 } from "../_utils/index.ts";
+import { isTrueLiteralType } from "../_utils/types.ts";
 
 export const messages = {
   conditionErrorAny: (p: { context: string }) =>
@@ -123,7 +124,7 @@ type ConditionErrorMessageId =
   | "conditionErrorOther"
   | "conditionErrorString";
 
-type Data = { checkedNodes: Set<ts.Node> };
+type Data = { checkedNodes: Set<AST.AnyNode> };
 
 // https://typescript-eslint.io/rules/strict-boolean-expressions
 export const strictBooleanExpressions = defineRule(
@@ -204,7 +205,7 @@ export const strictBooleanExpressions = defineRule(
         .map((signature) => {
           const type = signature.getReturnType();
 
-          if (isTypeParameter(type)) {
+          if (type.isTypeParameter()) {
             return context.checker.getBaseConstraintOfType(type) ?? type;
           }
 
@@ -766,7 +767,7 @@ export const strictBooleanExpressions = defineRule(
      */
     function inspectVariantTypes(
       context: Context,
-      types: ts.Type[],
+      types: readonly Type[],
     ): Set<VariantType> {
       const variantTypes = new Set<VariantType>();
 
@@ -774,14 +775,14 @@ export const strictBooleanExpressions = defineRule(
         types.some((type) =>
           context.utils.typeHasFlag(
             type,
-            ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.VoidLike,
+            TypeFlags.Null | TypeFlags.Undefined | TypeFlags.VoidLike,
           ),
         )
       ) {
         variantTypes.add("nullish");
       }
       const booleans = types.filter((type) =>
-        context.utils.typeHasFlag(type, ts.TypeFlags.BooleanLike),
+        context.utils.typeHasFlag(type, TypeFlags.BooleanLike),
       );
 
       // If incoming type is either "true" or "false", there will be one type
@@ -797,12 +798,14 @@ export const strictBooleanExpressions = defineRule(
       }
 
       const strings = types.filter((type) =>
-        context.utils.typeHasFlag(type, ts.TypeFlags.StringLike),
+        context.utils.typeHasFlag(type, TypeFlags.StringLike),
       );
 
       if (strings.length) {
         if (
-          strings.every((type) => type.isStringLiteral() && type.value !== "")
+          strings.every(
+            (type) => type.isStringLiteralType() && type.value !== "",
+          )
         ) {
           variantTypes.add("truthy string");
         } else {
@@ -813,13 +816,15 @@ export const strictBooleanExpressions = defineRule(
       const numbers = types.filter((type) =>
         context.utils.typeHasFlag(
           type,
-          ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike,
+          TypeFlags.NumberLike | TypeFlags.BigIntLike,
         ),
       );
 
       if (numbers.length) {
         if (
-          numbers.every((type) => type.isNumberLiteral() && type.value !== 0)
+          numbers.every(
+            (type) => type.isNumberLiteralType() && type.value !== 0,
+          )
         ) {
           variantTypes.add("truthy number");
         } else {
@@ -829,7 +834,7 @@ export const strictBooleanExpressions = defineRule(
 
       if (
         types.some((type) =>
-          context.utils.typeHasFlag(type, ts.TypeFlags.EnumLike),
+          context.utils.typeHasFlag(type, TypeFlags.EnumLike),
         )
       ) {
         variantTypes.add("enum");
@@ -840,17 +845,17 @@ export const strictBooleanExpressions = defineRule(
           (type) =>
             !context.utils.typeHasFlag(
               type,
-              ts.TypeFlags.Null
-                | ts.TypeFlags.Undefined
-                | ts.TypeFlags.VoidLike
-                | ts.TypeFlags.BooleanLike
-                | ts.TypeFlags.StringLike
-                | ts.TypeFlags.NumberLike
-                | ts.TypeFlags.BigIntLike
-                | ts.TypeFlags.TypeParameter
-                | ts.TypeFlags.Any
-                | ts.TypeFlags.Unknown
-                | ts.TypeFlags.Never,
+              TypeFlags.Null
+                | TypeFlags.Undefined
+                | TypeFlags.VoidLike
+                | TypeFlags.BooleanLike
+                | TypeFlags.StringLike
+                | TypeFlags.NumberLike
+                | TypeFlags.BigIntLike
+                | TypeFlags.TypeParameter
+                | TypeFlags.Any
+                | TypeFlags.Unknown
+                | TypeFlags.Never,
             ),
         )
       ) {
@@ -865,9 +870,7 @@ export const strictBooleanExpressions = defineRule(
         types.some((type) =>
           context.utils.typeHasFlag(
             type,
-            ts.TypeFlags.TypeParameter
-              | ts.TypeFlags.Any
-              | ts.TypeFlags.Unknown,
+            TypeFlags.TypeParameter | TypeFlags.Any | TypeFlags.Unknown,
           ),
         )
       ) {
@@ -875,9 +878,7 @@ export const strictBooleanExpressions = defineRule(
       }
 
       if (
-        types.some((type) =>
-          context.utils.typeHasFlag(type, ts.TypeFlags.Never),
-        )
+        types.some((type) => context.utils.typeHasFlag(type, TypeFlags.Never))
       ) {
         variantTypes.add("never");
       }
@@ -887,7 +888,7 @@ export const strictBooleanExpressions = defineRule(
 
     return {
       name: "core/strictBooleanExpressions",
-      createData: () => ({ checkedNodes: new Set<ts.Node>() }),
+      createData: () => ({ checkedNodes: new Set<AST.AnyNode>() }),
       visitor: {
         CallExpression: traverseCallExpression,
         ConditionalExpression(context, node) {
@@ -957,16 +958,16 @@ function isArrayLengthExpression(
  *
  * @param type The type checked
  */
-function isBrandedBoolean(context: Context, type: ts.Type): boolean {
+function isBrandedBoolean(context: Context, type: Type): boolean {
   return (
-    type.isIntersection()
-    && type.types.some((childType) => isBooleanType(context, childType))
+    type.isIntersectionType()
+    && type.getTypes().some((childType) => isBooleanType(context, childType))
   );
 }
 
-function isBooleanType(context: Context, expressionType: ts.Type): boolean {
+function isBooleanType(context: Context, expressionType: Type): boolean {
   return context.utils.typeHasFlag(
     expressionType,
-    ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral,
+    TypeFlags.Boolean | TypeFlags.BooleanLiteral,
   );
 }

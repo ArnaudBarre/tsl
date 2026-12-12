@@ -1,10 +1,5 @@
-import {
-  isBigIntLiteralType,
-  isBooleanLiteralType,
-  isNumberLiteralType,
-  isStringLiteralType,
-} from "ts-api-utils";
-import { SyntaxKind, TypeFlags } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import { TypeFlags } from "typescript/sync";
 import type { AST, Context, ReportDescriptor } from "../../types.ts";
 import { compareNodes } from "../_utils/compareNodes.ts";
 import {
@@ -18,6 +13,7 @@ import {
   isReferenceToGlobalFunction,
   run,
 } from "../_utils/index.ts";
+import { isFalseLiteralType } from "../_utils/types.ts";
 
 export const messages = {
   optionalChainSuggest: "Change to an optional chain.",
@@ -136,7 +132,7 @@ export const preferOptionalChain = defineRule(
             while (rightNode.kind === SyntaxKind.ParenthesizedExpression) {
               rightNode = rightNode.expression;
             }
-            let parentNode: AST.LeftHandSideExpressionParent = node.parent;
+            let parentNode: AST.AnyNode = node.parent;
             while (parentNode.kind === SyntaxKind.ParenthesizedExpression) {
               parentNode = parentNode.parent;
             }
@@ -475,14 +471,10 @@ function isValidFalseBooleanCheckType(
   narrows out the non-nullish falsy cases - so converting the chain to `x?.a`
   would introduce a build error
   */
-    && (types.some(
-      (t) => isBooleanLiteralType(t) && t.intrinsicName === "false",
-    )
-      || types.some((t) => isStringLiteralType(t) && t.value === "")
-      || types.some((t) => isNumberLiteralType(t) && t.value === 0)
-      || types.some(
-        (t) => isBigIntLiteralType(t) && t.value.base10Value === "0",
-      ))
+    && (types.some((t) => isFalseLiteralType(t))
+      || types.some((t) => t.isStringLiteralType() && t.value === "")
+      || types.some((t) => t.isNumberLiteralType() && t.value === 0)
+      || types.some((t) => t.isBigIntLiteralType() && t.value === 0n))
   ) {
     return false;
   }

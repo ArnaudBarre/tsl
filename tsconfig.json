@@ -22,8 +22,6 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
     "useUnknownInCatchVariables": true,
-    "noPropertyAccessFromIndexSignature": true,
-
-    "plugins": [{ "name": "dev-plugin" }]
+    "noPropertyAccessFromIndexSignature": true
   }
 }

@@ -1,13 +1,13 @@
-import {
-  getWellKnownSymbolPropertyOfType,
-  isObjectFlagSet,
-  isObjectType,
-  typeConstituents,
-} from "ts-api-utils";
-import ts, { SyntaxKind, TypeFlags } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import { ObjectFlags, type Type, TypeFlags } from "typescript/sync";
 import type { AST, Context } from "../../types.ts";
 import { addAwait, defineRule, isTypeRecurser } from "../_utils/index.ts";
 import { isBuiltinSymbolLike } from "../_utils/isBuiltinSymbolLike.ts";
+import {
+  getWellKnownSymbolPropertyOfType,
+  isObjectFlagSet,
+  typeConstituents,
+} from "../_utils/types.ts";
 
 export const messages = {
   addAwait: "Add await operator.",
@@ -64,7 +64,7 @@ function checkObjectSpread(
 ): void {
   const type = context.utils.getConstrainedTypeAtLocation(node.expression);
 
-  if (isPromise(context.program, type)) {
+  if (isPromise(context, type)) {
     context.report({
       node,
       message: messages.noPromiseSpreadInObject,
@@ -80,13 +80,13 @@ function checkObjectSpread(
     return;
   }
 
-  if (isMap(context.program, type)) {
+  if (isMap(context, type)) {
     context.report({
       node,
       message: messages.noMapSpreadInObject,
       suggestions: () => {
         const types = context.utils.unionConstituents(type);
-        if (types.some((t) => !isMap(context.program, t))) {
+        if (types.some((t) => !isMap(context, t))) {
           return [];
         }
 
@@ -141,7 +141,7 @@ function checkObjectSpread(
   }
 
   if (
-    isIterable(context, type)
+    isIterable(type)
     // Don't report when the type is string, since TS will flag it already
     && !isString(context, type)
   ) {
@@ -165,39 +165,39 @@ function checkObjectSpread(
   }
 }
 
-function isIterable(context: Context, type: ts.Type): boolean {
+function isIterable(type: Type): boolean {
   return typeConstituents(type).some((t) =>
-    getWellKnownSymbolPropertyOfType(t, "iterator", context.checker),
+    getWellKnownSymbolPropertyOfType(t, "iterator"),
   );
 }
 
-function isArray(context: Context, type: ts.Type): boolean {
+function isArray(context: Context, type: Type): boolean {
   return isTypeRecurser(
     type,
     (t) => context.checker.isArrayType(t) || context.checker.isTupleType(t),
   );
 }
 
-function isString(context: Context, type: ts.Type): boolean {
+function isString(context: Context, type: Type): boolean {
   return isTypeRecurser(type, (t) =>
     context.utils.typeHasFlag(t, TypeFlags.StringLike),
   );
 }
 
-function isFunctionWithoutProps(type: ts.Type): boolean {
+function isFunctionWithoutProps(type: Type): boolean {
   return isTypeRecurser(
     type,
     (t) => t.getCallSignatures().length > 0 && t.getProperties().length === 0,
   );
 }
 
-function isPromise(program: ts.Program, type: ts.Type): boolean {
+function isPromise(context: Context, type: Type): boolean {
   return isTypeRecurser(type, (t) =>
-    isBuiltinSymbolLike(program, t, "Promise"),
+    isBuiltinSymbolLike(context, t, "Promise"),
   );
 }
 
-function isClassInstance(context: Context, type: ts.Type): boolean {
+function isClassInstance(context: Context, type: Type): boolean {
   return isTypeRecurser(type, (t) => {
     // If the type itself has a construct signature, it's a class(-like)
     if (t.getConstructSignatures().length) {
@@ -207,37 +207,35 @@ function isClassInstance(context: Context, type: ts.Type): boolean {
     const symbol = t.getSymbol();
 
     // If the type's symbol has a construct signature, the type is an instance
-    return !!symbol
-      ?.getDeclarations()
-      ?.some(
-        (declaration) =>
-          context.checker
-            .getTypeOfSymbolAtLocation(symbol, declaration)
-            .getConstructSignatures().length,
+    return !!symbol?.declarations.some((handle) => {
+      const declaration = handle.resolve();
+      return (
+        declaration !== undefined
+        && context.checker
+          .getTypeOfSymbolAtLocation(symbol, declaration)
+          .getConstructSignatures().length > 0
       );
+    });
   });
 }
 
-function isClassDeclaration(type: ts.Type): boolean {
+function isClassDeclaration(type: Type): boolean {
   return isTypeRecurser(type, (t) => {
-    if (
-      isObjectType(t)
-      && isObjectFlagSet(t, ts.ObjectFlags.InstantiationExpressionType)
-    ) {
+    if (isObjectFlagSet(t, ObjectFlags.InstantiationExpressionType)) {
       return true;
     }
 
     const kind = t.getSymbol()?.valueDeclaration?.kind;
 
     return (
-      kind === ts.SyntaxKind.ClassDeclaration
-      || kind === ts.SyntaxKind.ClassExpression
+      kind === SyntaxKind.ClassDeclaration
+      || kind === SyntaxKind.ClassExpression
     );
   });
 }
 
-function isMap(program: ts.Program, type: ts.Type): boolean {
+function isMap(context: Context, type: Type): boolean {
   return isTypeRecurser(type, (t) =>
-    isBuiltinSymbolLike(program, t, ["Map", "ReadonlyMap", "WeakMap"]),
+    isBuiltinSymbolLike(context, t, ["Map", "ReadonlyMap", "WeakMap"]),
   );
 }

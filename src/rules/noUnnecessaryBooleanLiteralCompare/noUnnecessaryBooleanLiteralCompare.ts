@@ -1,5 +1,5 @@
-import { isTypeParameter } from "ts-api-utils";
-import ts, { SyntaxKind } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import { type Type, TypeFlags } from "typescript/sync";
 import type { AST, Context } from "../../types.ts";
 import {
   getOperatorPrecedenceForNode,
@@ -139,7 +139,7 @@ function getBooleanComparison(
   }
 
   const type = context.checker.getTypeAtLocation(comparison.expression);
-  const constraintType = isTypeParameter(type)
+  const constraintType = type.isTypeParameter()
     ? context.checker.getBaseConstraintOfType(type)
     : type;
 
@@ -158,10 +158,10 @@ function getBooleanComparison(
   return undefined;
 }
 
-function isBooleanType(context: Context, expressionType: ts.Type): boolean {
+function isBooleanType(context: Context, expressionType: Type): boolean {
   return context.utils.typeHasFlag(
     expressionType,
-    ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral,
+    TypeFlags.Boolean | TypeFlags.BooleanLiteral,
   );
 }
 
@@ -171,19 +171,16 @@ function isBooleanType(context: Context, expressionType: ts.Type): boolean {
  *   2) contains at least once boolean type (true or false or boolean)
  *   3) does not contain any types besides nullish and boolean types
  */
-function isNullableBoolean(context: Context, expressionType: ts.Type): boolean {
-  if (!expressionType.isUnion()) {
+function isNullableBoolean(context: Context, expressionType: Type): boolean {
+  if (!expressionType.isUnionType()) {
     return false;
   }
 
-  const { types } = expressionType;
+  const types = expressionType.getTypes();
 
   const nonNullishTypes = types.filter(
     (type) =>
-      !context.utils.typeHasFlag(
-        type,
-        ts.TypeFlags.Undefined | ts.TypeFlags.Null,
-      ),
+      !context.utils.typeHasFlag(type, TypeFlags.Undefined | TypeFlags.Null),
   );
 
   const hasNonNullishType = nonNullishTypes.length > 0;

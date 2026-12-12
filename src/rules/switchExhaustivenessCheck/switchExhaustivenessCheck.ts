@@ -1,7 +1,8 @@
-import { isIntrinsicUndefinedType } from "ts-api-utils";
-import ts, { SyntaxKind, TypeFlags } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import { type Type, TypeFlags } from "typescript/sync";
 import type { AST, Context, Suggestion } from "../../types.ts";
 import { defineRule, requiresQuoting } from "../_utils/index.ts";
+import { isIntrinsicUndefinedType } from "../_utils/types.ts";
 
 export const messages = {
   addMissingCases: "Add branches for missing cases.",
@@ -34,7 +35,7 @@ export type SwitchExhaustivenessCheckOptions = {
 type SwitchMetadata = {
   containsNonLiteralType: boolean;
   defaultCase: AST.DefaultClause | undefined;
-  missingLiteralCasesTypes: ts.Type[];
+  missingLiteralCasesTypes: Type[];
   symbolName: string | undefined;
 };
 
@@ -69,7 +70,7 @@ export const switchExhaustivenessCheck = defineRule(
         discriminantType,
       );
 
-      const caseTypes = new Set<ts.Type>();
+      const caseTypes = new Set<Type>();
       for (const clause of node.caseBlock.clauses) {
         if (clause.kind === SyntaxKind.DefaultClause) continue;
 
@@ -79,7 +80,7 @@ export const switchExhaustivenessCheck = defineRule(
         caseTypes.add(caseType);
       }
 
-      const missingLiteralCasesTypes: ts.Type[] = [];
+      const missingLiteralCasesTypes: Type[] = [];
 
       for (const unionPart of context.utils.unionConstituents(
         discriminantType,
@@ -167,7 +168,7 @@ export const switchExhaustivenessCheck = defineRule(
     function fixSwitch(
       context: Context,
       node: AST.SwitchStatement,
-      missingBranchTypes: (ts.Type | "default")[],
+      missingBranchTypes: (Type | "default")[],
       symbolName?: string,
     ): Suggestion["changes"] {
       const clauses = node.caseBlock.clauses;
@@ -198,10 +199,7 @@ export const switchExhaustivenessCheck = defineRule(
         if (
           symbolName
           && missingBranchName !== undefined
-          && requiresQuoting(
-            missingBranchName.toString(),
-            context.compilerOptions.target,
-          )
+          && requiresQuoting(missingBranchName.toString())
         ) {
           const escapedBranchName = missingBranchName
             .replaceAll("'", "\\'")
@@ -312,7 +310,7 @@ export const switchExhaustivenessCheck = defineRule(
   },
 );
 
-function isTypeLiteralLikeType(context: Context, type: ts.Type): boolean {
+function isTypeLiteralLikeType(context: Context, type: Type): boolean {
   return context.utils.typeHasFlag(
     type,
     TypeFlags.Literal
@@ -331,10 +329,7 @@ function isTypeLiteralLikeType(context: Context, type: ts.Type): boolean {
  *
  * Default cases are never superfluous in switches with non-literal types.
  */
-function doesTypeContainNonLiteralType(
-  context: Context,
-  type: ts.Type,
-): boolean {
+function doesTypeContainNonLiteralType(context: Context, type: Type): boolean {
   return context.utils
     .unionConstituents(type)
     .some((type) =>

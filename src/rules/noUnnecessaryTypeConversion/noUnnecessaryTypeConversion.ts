@@ -1,4 +1,5 @@
-import ts, { SymbolFlags, SyntaxKind, TypeFlags } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import { SymbolFlags, type Type, TypeFlags } from "typescript/sync";
 import type { Context } from "../../types.ts";
 import { getOperatorPrecedenceForNode } from "../_utils/getOperatorPrecedence.ts";
 import { defineRule } from "../_utils/index.ts";
@@ -216,7 +217,8 @@ export const noUnnecessaryTypeConversion = defineRule(() => ({
             .every(
               (t) =>
                 context.utils.typeHasFlag(t, TypeFlags.NumberLike)
-                && Number.isInteger((t as ts.NumberLiteralType).value),
+                && t.isNumberLiteralType()
+                && Number.isInteger(t.value),
             )
         ) {
           report({
@@ -234,7 +236,7 @@ export const noUnnecessaryTypeConversion = defineRule(() => ({
 
 function doesUnderlyingTypeMatchFlag(
   context: Context,
-  type: ts.Type,
+  type: Type,
   typeFlag: TypeFlags,
 ): boolean {
   return context.utils

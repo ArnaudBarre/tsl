@@ -1,5 +1,5 @@
-import { isBooleanLiteralType } from "ts-api-utils";
-import ts, { SyntaxKind, TypeFlags } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import { type Type, TypeFlags } from "typescript/sync";
 import type { AST, Context, Suggestion } from "../../types.ts";
 import {
   defineRule,
@@ -223,8 +223,8 @@ function checkAssertion(
   // TODO - add contextually unnecessary check for this
 }
 
-function isTypeLiteral(type: ts.Type) {
-  return type.isLiteral() || isBooleanLiteralType(type);
+function isTypeLiteral(type: Type) {
+  return type.isLiteralType() || type.isBooleanLiteralType();
 }
 
 /**
@@ -235,7 +235,7 @@ function isPossiblyUsedBeforeAssigned(
   node: AST.Expression,
 ): boolean {
   const symbol = context.checker.getSymbolAtLocation(node);
-  const tsDecl = symbol?.getDeclarations()?.at(0) ?? null;
+  const tsDecl = symbol?.declarations.at(0)?.resolve() ?? null;
   if (!tsDecl) {
     // don't know what the declaration is for some reason, so just assume the worst
     return true;
@@ -303,11 +303,7 @@ function isImplicitlyNarrowedLiteralDeclaration(
   );
 }
 
-function isTypeUnchanged(
-  context: Context,
-  uncast: ts.Type,
-  cast: ts.Type,
-): boolean {
+function isTypeUnchanged(context: Context, uncast: Type, cast: Type): boolean {
   if (uncast === cast) {
     return true;
   }

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.0 (unreleased)
+
+### Breaking changes
+
+- tsl now runs on the TypeScript 7 API (peer dependency `typescript@~7.1.0-rc || ~7.1.1-rc`). TypeScript 5.8 to 6.0 are not supported anymore, use tsl 1 for them. [tsrs](https://github.com/oxc-project/tsrs) 7.1.0-rc versions are supported by installing it as `typescript` (`"typescript": "npm:tsrs@7.1.0-rc.4"`).
+- The TypeScript plugin (`tsl/plugin`) is removed: TypeScript 7 doesn't support TS server plugins. tsl is now CLI only, and the `diagnosticCategory` option is removed.
+- Custom rules use the TypeScript 7 API: import enums from `typescript/ast` (`SyntaxKind`) and `typescript/sync` (`TypeFlags`, `SymbolFlags`, ...). Types, symbols and signatures use the TS 7 methods (`type.isUnionType()`, `type.getTypes()`, `symbol.declarations` are node handles, ...).
+- AST types (`AST.*`) are generated from the TypeScript 7 declarations. Some nodes are renamed (`AST.MethodSignatureDeclaration`, `AST.PropertySignatureDeclaration`), some properties changed (`Identifier.escapedText` is removed, `TypeParameterDeclaration.defaultType`, ...) and some are typed more loosely (`CallExpression.expression` is an `Expression`).
+- `context.rawChecker` is removed, use `context.checker`.
+- `ruleTester` cases use tsconfig-style compiler options (`{ target: "esnext" }`), and is meant to run with `node:test`.
+
 ## 1.1.0
 
 ### Project-wide rules (experimental)

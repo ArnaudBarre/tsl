@@ -1,18 +1,20 @@
+import { SyntaxKind } from "typescript/ast";
 import {
-  isIntersectionType,
-  isObjectFlagSet,
-  isObjectType,
-  isTypeParameter,
-  isTypeReference,
-  isUnionType,
-} from "ts-api-utils";
-import ts, { SyntaxKind } from "typescript";
+  type IntersectionType,
+  type NodeHandle,
+  ObjectFlags,
+  type Type,
+  TypeFlags,
+  type TypeReference,
+  type UnionType,
+} from "typescript/sync";
 import type { AST, Context } from "../../types.ts";
 import { defineRule, getTypeName } from "../_utils/index.ts";
 import {
   isIdentifierFromDefaultLibrary,
   isSymbolFromDefaultLibrary,
 } from "../_utils/isBuiltinSymbolLike.ts";
+import { isObjectFlagSet } from "../_utils/types.ts";
 
 const defaultStringifications = {
   object: "Object's default stringification format ('[object Object]')",
@@ -102,7 +104,7 @@ function checkExpression(
   context: Context,
   options: ParsedOptions,
   node: AST.Expression,
-  type?: ts.Type,
+  type?: Type,
 ): void {
   if (node.kind === SyntaxKind.StringLiteral) {
     return;
@@ -132,8 +134,8 @@ function checkExpression(
 function checkExpressionForArrayJoin(
   context: Context,
   options: ParsedOptions,
-  node: ts.Node,
-  type: ts.Type,
+  node: AST.AnyNode,
+  type: Type,
 ): void {
   const certainty = collectJoinCertainty(context, options, type, new Set());
   if (certainty.kind === "always") return;
@@ -144,10 +146,10 @@ function checkExpressionForArrayJoin(
 }
 
 function collectUnionTypeCertainty(
-  type: ts.UnionType,
-  collectSubTypeCertainty: (type: ts.Type) => Certainty,
+  type: UnionType,
+  collectSubTypeCertainty: (type: Type) => Certainty,
 ): Certainty {
-  const certainties = type.types.map((t) => collectSubTypeCertainty(t));
+  const certainties = type.getTypes().map((t) => collectSubTypeCertainty(t));
   let mixed = false;
   let warn = false;
   let hasObject = false;
@@ -166,11 +168,11 @@ function collectUnionTypeCertainty(
 }
 
 function collectIntersectionTypeCertainty(
-  type: ts.IntersectionType,
-  collectSubTypeCertainty: (type: ts.Type) => Certainty,
+  type: IntersectionType,
+  collectSubTypeCertainty: (type: Type) => Certainty,
 ): Certainty {
   let hasObject = false;
-  for (const subType of type.types) {
+  for (const subType of type.getTypes()) {
     const subtypeUsefulness = collectSubTypeCertainty(subType);
     if (subtypeUsefulness.kind === "always") {
       return { kind: "always" };
@@ -183,8 +185,8 @@ function collectIntersectionTypeCertainty(
 function collectTupleCertainty(
   context: Context,
   options: ParsedOptions,
-  type: ts.TypeReference,
-  visited: Set<ts.Type>,
+  type: TypeReference,
+  visited: Set<Type>,
 ): Certainty {
   const typeArgs = context.checker.getTypeArguments(type);
   const certainties = typeArgs.map((t) =>
@@ -205,8 +207,8 @@ function collectTupleCertainty(
 function collectArrayCertainty(
   context: Context,
   options: ParsedOptions,
-  type: ts.Type,
-  visited: Set<ts.Type>,
+  type: Type,
+  visited: Set<Type>,
 ): Certainty {
   return collectToStringCertainty(
     context,
@@ -219,16 +221,16 @@ function collectArrayCertainty(
 function collectJoinCertainty(
   context: Context,
   options: ParsedOptions,
-  type: ts.Type,
-  visited: Set<ts.Type>,
+  type: Type,
+  visited: Set<Type>,
 ): Certainty {
-  if (isUnionType(type)) {
+  if (type.isUnionType()) {
     return collectUnionTypeCertainty(type, (t) =>
       collectJoinCertainty(context, options, t, visited),
     );
   }
 
-  if (isIntersectionType(type)) {
+  if (type.isIntersectionType()) {
     return collectIntersectionTypeCertainty(type, (t) =>
       collectJoinCertainty(context, options, t, visited),
     );
@@ -245,30 +247,25 @@ function collectJoinCertainty(
   return { kind: "always" };
 }
 
-function getBaseTypesForType(
-  context: Context,
-  type: ts.Type,
-): readonly ts.Type[] {
-  if (!isObjectType(type)) return [];
+function getBaseTypesForType(type: Type): readonly Type[] {
+  if (!type.isObjectType()) return [];
 
-  const interfaceTarget = isTypeReference(type) ? type.target : type;
+  const interfaceTarget = type.isTypeReference() ? type.getTarget() : type;
 
-  const interfaceType =
-    isObjectFlagSet(
-      interfaceTarget,
-      ts.ObjectFlags.Interface | ts.ObjectFlags.Class,
-    ) && (interfaceTarget as ts.InterfaceType);
+  if (
+    !isObjectFlagSet(interfaceTarget, ObjectFlags.Interface | ObjectFlags.Class)
+  ) {
+    return [];
+  }
 
-  if (interfaceType === false) return [];
-
-  return context.checker.getBaseTypes(interfaceType);
+  return interfaceTarget.getBaseTypes() ?? [];
 }
 
 function isIgnoredTypeOrBase(
   context: Context,
   options: ParsedOptions,
-  type: ts.Type,
-  seen = new Set<ts.Type>(),
+  type: Type,
+  seen = new Set<Type>(),
 ): boolean {
   if (seen.has(type)) return false; // Prevent infinite recursion on circular references
   seen.add(type);
@@ -278,7 +275,7 @@ function isIgnoredTypeOrBase(
   if (genericIndex !== -1) typeName = typeName.slice(0, genericIndex);
   return (
     options.ignoredTypeNames.includes(typeName)
-    || getBaseTypesForType(context, type).some((base) =>
+    || getBaseTypesForType(type).some((base) =>
       isIgnoredTypeOrBase(context, options, base, seen),
     )
   );
@@ -287,15 +284,15 @@ function isIgnoredTypeOrBase(
 function collectToStringCertainty(
   context: Context,
   options: ParsedOptions,
-  type: ts.Type,
-  visited: Set<ts.Type>,
+  type: Type,
+  visited: Set<Type>,
 ): Certainty {
   if (visited.has(type)) {
     // don't report if this is a self referencing array or tuple type
     return { kind: "always" };
   }
 
-  if (isTypeParameter(type)) {
+  if (type.isTypeParameter()) {
     const constraint = type.getConstraint();
     if (constraint) {
       return collectToStringCertainty(context, options, constraint, visited);
@@ -307,14 +304,11 @@ function collectToStringCertainty(
   }
 
   // the Boolean type definition missing toString()
-  if (
-    type.flags & ts.TypeFlags.Boolean
-    || type.flags & ts.TypeFlags.BooleanLiteral
-  ) {
+  if (type.flags & TypeFlags.Boolean || type.flags & TypeFlags.BooleanLiteral) {
     return { kind: "always" };
   }
 
-  if (type.flags & ts.TypeFlags.ESSymbolLike) {
+  if (type.flags & TypeFlags.ESSymbolLike) {
     return { kind: "will", on: "symbol" };
   }
 
@@ -322,13 +316,13 @@ function collectToStringCertainty(
     return { kind: "always" };
   }
 
-  if (type.isIntersection()) {
+  if (type.isIntersectionType()) {
     return collectIntersectionTypeCertainty(type, (t) =>
       collectToStringCertainty(context, options, t, visited),
     );
   }
 
-  if (type.isUnion()) {
+  if (type.isUnionType()) {
     return collectUnionTypeCertainty(type, (t) =>
       collectToStringCertainty(context, options, t, visited),
     );
@@ -355,7 +349,7 @@ function collectToStringCertainty(
   switch (isToStringLikeFromObject(context, type)) {
     case undefined:
       // unknown
-      if (options.checkUnknown && type.flags === ts.TypeFlags.Unknown) {
+      if (options.checkUnknown && type.flags === TypeFlags.Unknown) {
         return { kind: "may", on: "object" };
       }
       // e.g. any
@@ -369,7 +363,7 @@ function collectToStringCertainty(
   }
 }
 
-function isToStringLikeFromObject(context: Context, type: ts.Type) {
+function isToStringLikeFromObject(context: Context, type: Type) {
   // An explicit [Symbol.toPrimitive] declaration is always user-defined
   if (
     type
@@ -394,9 +388,9 @@ function isToStringLikeFromObject(context: Context, type: ts.Type) {
       continue;
     }
 
-    const declarations = candidate.getDeclarations();
+    const declarations = candidate.declarations;
 
-    if (declarations === undefined || declarations.length === 0) {
+    if (declarations.length === 0) {
       continue;
     }
 
@@ -405,13 +399,13 @@ function isToStringLikeFromObject(context: Context, type: ts.Type) {
     // see https://github.com/typescript-eslint/typescript-eslint/issues/8585
     // see https://github.com/typescript-eslint/typescript-eslint/issues/11945
     if (
-      declarations.some(
-        (declaration) =>
-          !(
-            ts.isInterfaceDeclaration(declaration.parent)
-            && declaration.parent.name.text === "Object"
-          ),
-      )
+      declarations.some((handle) => {
+        const parent = (handle.resolve() as AST.AnyNode | undefined)?.parent;
+        return !(
+          parent?.kind === SyntaxKind.InterfaceDeclaration
+          && parent.name.text === "Object"
+        );
+      })
     ) {
       return false;
     }
@@ -422,17 +416,20 @@ function isToStringLikeFromObject(context: Context, type: ts.Type) {
   return foundFallbackOnObject ? true : undefined;
 }
 
-function isSymbolToPrimitiveMethod(context: Context, node: ts.Declaration) {
+function isSymbolToPrimitiveMethod(context: Context, handle: NodeHandle) {
+  // Check the handle kind first to avoid resolving every property declaration
+  if (handle.kind !== SyntaxKind.MethodSignature) return false;
+  const node = handle.resolve() as AST.AnyNode | undefined;
   return (
-    ts.isMethodSignature(node)
-    && ts.isComputedPropertyName(node.name)
-    && ts.isPropertyAccessExpression(node.name.expression)
-    && ts.isIdentifier(node.name.expression.expression)
+    node?.kind === SyntaxKind.MethodSignature
+    && node.name.kind === SyntaxKind.ComputedPropertyName
+    && node.name.expression.kind === SyntaxKind.PropertyAccessExpression
+    && node.name.expression.expression.kind === SyntaxKind.Identifier
     && node.name.expression.expression.text === "Symbol"
-    && ts.isIdentifier(node.name.expression.name)
+    && node.name.expression.name.kind === SyntaxKind.Identifier
     && node.name.expression.name.text === "toPrimitive"
     && isSymbolFromDefaultLibrary(
-      context.program,
+      context,
       context.checker.getSymbolAtLocation(node.name.expression.expression),
     )
   );

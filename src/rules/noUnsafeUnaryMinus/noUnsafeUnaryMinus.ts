@@ -1,4 +1,5 @@
-import { SyntaxKind, TypeFlags } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import { TypeFlags } from "typescript/sync";
 import { defineRule, typeHasFlag } from "../_utils/index.ts";
 
 export const messages = {

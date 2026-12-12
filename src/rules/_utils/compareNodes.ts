@@ -1,4 +1,4 @@
-import { SyntaxKind } from "typescript";
+import { SyntaxKind } from "typescript/ast";
 import type { AST } from "../../types.ts";
 
 /**

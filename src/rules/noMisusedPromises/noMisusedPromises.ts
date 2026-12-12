@@ -1,5 +1,9 @@
-import { getPropertyOfType, isThenableType } from "ts-api-utils";
-import ts, { SyntaxKind, TypeFlags } from "typescript";
+import {
+  escapeLeadingUnderscores,
+  type Node,
+  SyntaxKind,
+} from "typescript/ast";
+import { type Symbol, type Type, TypeFlags } from "typescript/sync";
 import type { AST, Context } from "../../types.ts";
 import {
   defineRule,
@@ -11,6 +15,8 @@ import {
   isPromiseLike,
   run,
 } from "../_utils/index.ts";
+import { isThenableType } from "../_utils/needsToBeAwaited.ts";
+import { getPropertyOfType } from "../_utils/types.ts";
 
 export const messages = {
   conditional: "Expected non-Promise value in a boolean conditional.",
@@ -64,7 +70,7 @@ export type NoMisusedPromisesOptions = {
       };
 };
 
-const createData = () => ({ checkedNodes: new Set<ts.Node>() });
+const createData = () => ({ checkedNodes: new Set<Node>() });
 type Data = ReturnType<typeof createData>;
 
 // https://typescript-eslint.io/rules/no-misused-promises
@@ -175,7 +181,7 @@ export const noMisusedPromises = defineRule(
       : {};
     return {
       name: "core/noMisusedPromises",
-      createData: () => ({ checkedNodes: new Set<ts.Node>() }),
+      createData: () => ({ checkedNodes: new Set<Node>() }),
       visitor: {
         ...conditionalChecks,
         ...voidReturnChecks,
@@ -229,7 +235,7 @@ function checkConditional(
 
 function checkArrayPredicates(
   context: Context<Data>,
-  node: AST.MemberExpression,
+  node: AST.PropertyAccessExpression,
 ): void {
   const parent = node.parent;
   if (parent.kind === SyntaxKind.CallExpression) {
@@ -339,11 +345,13 @@ function checkShorthandPropertyAssignment(
   context: Context<Data>,
   node: AST.ShorthandPropertyAssignment,
 ) {
-  const contextualType = context.checker.getContextualType(node.name);
+  // The name of a shorthand property assignment is always an identifier
+  const name = node.name as AST.Identifier;
+  const contextualType = context.checker.getContextualType(name);
   if (
     contextualType !== undefined
-    && isVoidReturningFunctionType(context, node.name, contextualType)
-    && returnsThenable(context, node.name)
+    && isVoidReturningFunctionType(context, name, contextualType)
+    && returnsThenable(context, name)
   ) {
     context.report({ node, message: messages.voidReturnProperty });
   }
@@ -364,7 +372,7 @@ function checkMethodDeclaration(
   // always an object literal expression, but after converting 'node'
   // to TypeScript AST, its type includes MethodDeclaration which
   // does include the case of class method declaration.
-  if (!ts.isObjectLiteralExpression(obj)) {
+  if (obj.kind !== SyntaxKind.ObjectLiteralExpression) {
     return;
   }
 
@@ -429,7 +437,16 @@ function checkClassLikeOrInterfaceNode(
   }
 
   for (const nodeMember of node.members) {
-    const memberName = nodeMember.name?.getText();
+    // TS 7 nodes expose every property as a getter, so `"name" in` can't be used to narrow
+    const memberName =
+      nodeMember.kind === SyntaxKind.PropertyDeclaration
+      || nodeMember.kind === SyntaxKind.MethodDeclaration
+      || nodeMember.kind === SyntaxKind.GetAccessor
+      || nodeMember.kind === SyntaxKind.SetAccessor
+      || nodeMember.kind === SyntaxKind.PropertySignature
+      || nodeMember.kind === SyntaxKind.MethodSignature
+        ? nodeMember.name.getText()
+        : undefined;
     if (memberName === undefined) {
       // Call/construct/index signatures don't have names. TS allows call signatures to mismatch,
       // and construct signatures can't be async.
@@ -467,7 +484,7 @@ function checkClassLikeOrInterfaceNode(
 function checkHeritageTypeForMemberReturningVoid(
   context: Context<Data>,
   nodeMember: AST.AnyNode,
-  heritageType: ts.Type,
+  heritageType: Type,
   memberName: string,
 ): void {
   const heritageMember = getMemberIfExists(heritageType, memberName);
@@ -532,7 +549,7 @@ function isSometimesThenable(
   for (const subType of context.utils.unionConstituents(
     context.checker.getApparentType(type),
   )) {
-    if (isThenableType(context.checker, node, subType)) {
+    if (isThenableType(context, node, subType)) {
       return true;
     }
   }
@@ -566,8 +583,8 @@ function isAlwaysThenable(context: Context<Data>, node: AST.AnyNode): boolean {
     for (const subType of context.utils.unionConstituents(thenType)) {
       for (const signature of subType.getCallSignatures()) {
         if (
-          signature.parameters.length !== 0
-          && isFunctionParam(context, signature.parameters[0], node)
+          signature.getParameters().length !== 0
+          && isFunctionParam(context, signature.getParameters()[0], node)
         ) {
           hasThenableSignature = true;
           break;
@@ -595,10 +612,10 @@ function isAlwaysThenable(context: Context<Data>, node: AST.AnyNode): boolean {
 
 function isFunctionParam(
   context: Context<Data>,
-  param: ts.Symbol,
+  param: Symbol,
   node: AST.AnyNode,
 ): boolean {
-  const type: ts.Type | undefined = context.checker.getApparentType(
+  const type: Type | undefined = context.checker.getApparentType(
     context.checker.getTypeOfSymbolAtLocation(param, node),
   );
   for (const subType of context.utils.unionConstituents(type)) {
@@ -612,7 +629,7 @@ function isFunctionParam(
 function checkThenableOrVoidArgument(
   context: Context<Data>,
   node: AST.CallExpression | AST.NewExpression,
-  type: ts.Type,
+  type: Type,
   index: number,
   thenableReturnIndices: Set<number>,
   voidReturnIndices: Set<number>,
@@ -631,7 +648,7 @@ function checkThenableOrVoidArgument(
     node,
     index,
   );
-  if (contextualType !== type) {
+  if (contextualType !== undefined && contextualType !== type) {
     checkThenableOrVoidArgument(
       context,
       node,
@@ -667,11 +684,12 @@ function voidFunctionArguments(
 
   for (const subType of context.utils.unionConstituents(type)) {
     // Standard function calls and `new` have two different types of signatures
-    const signatures = ts.isCallExpression(node)
-      ? subType.getCallSignatures()
-      : subType.getConstructSignatures();
+    const signatures =
+      node.kind === SyntaxKind.CallExpression
+        ? subType.getCallSignatures()
+        : subType.getConstructSignatures();
     for (const signature of signatures) {
-      for (const [index, parameter] of signature.parameters.entries()) {
+      for (const [index, parameter] of signature.getParameters().entries()) {
         const decl = parameter.valueDeclaration;
         let type = context.checker.getTypeOfSymbolAtLocation(
           parameter,
@@ -680,7 +698,10 @@ function voidFunctionArguments(
 
         // If this is a array 'rest' parameter, check all of the argument indices
         // from the current argument to the end.
-        if (decl && ts.isParameter(decl) && decl.dotDotDotToken) {
+        if (
+          decl?.kind === SyntaxKind.Parameter
+          && (decl.resolve() as AST.ParameterDeclaration).dotDotDotToken
+        ) {
           if (context.checker.isArrayType(type)) {
             // Unwrap 'Array<MaybeVoidFunction>' to 'MaybeVoidFunction',
             // so that we'll handle it in the same way as a non-rest
@@ -741,12 +762,12 @@ function voidFunctionArguments(
  */
 function anySignatureIsThenableType(
   context: Context<Data>,
-  node: ts.Node,
-  type: ts.Type,
+  node: Node,
+  type: Type,
 ): boolean {
   for (const signature of type.getCallSignatures()) {
     const returnType = signature.getReturnType();
-    if (isThenableType(context.checker, node, returnType)) {
+    if (isThenableType(context, node, returnType)) {
       return true;
     }
   }
@@ -759,8 +780,8 @@ function anySignatureIsThenableType(
  */
 function isThenableReturningFunctionType(
   context: Context<Data>,
-  node: ts.Node,
-  type: ts.Type,
+  node: Node,
+  type: Type,
 ): boolean {
   for (const subType of context.utils.unionConstituents(type)) {
     if (anySignatureIsThenableType(context, node, subType)) {
@@ -776,8 +797,8 @@ function isThenableReturningFunctionType(
  */
 function isVoidReturningFunctionType(
   context: Context<Data>,
-  node: ts.Node,
-  type: ts.Type,
+  node: Node,
+  type: Type,
 ): boolean {
   let hadVoidReturn = false;
 
@@ -787,7 +808,7 @@ function isVoidReturningFunctionType(
 
       // If a certain positional argument accepts both thenable and void returns,
       // a promise-returning function is valid
-      if (isThenableType(context.checker, node, returnType)) {
+      if (isThenableType(context, node, returnType)) {
         return false;
       }
 
@@ -801,7 +822,7 @@ function isVoidReturningFunctionType(
 /**
  * @returns Whether expression is a function that returns a thenable.
  */
-function returnsThenable(context: Context<Data>, node: ts.Node): boolean {
+function returnsThenable(context: Context<Data>, node: Node): boolean {
   const type = context.checker.getApparentType(
     context.checker.getTypeAtLocation(node),
   );
@@ -813,7 +834,7 @@ function returnsThenable(context: Context<Data>, node: ts.Node): boolean {
 function getHeritageTypes(
   context: Context<Data>,
   tsNode: AST.ClassDeclaration | AST.ClassExpression | AST.InterfaceDeclaration,
-): ts.Type[] | undefined {
+): Type[] | undefined {
   return tsNode.heritageClauses
     ?.flatMap((clause) => clause.types)
     .map((typeExpression) => context.checker.getTypeAtLocation(typeExpression));
@@ -822,13 +843,13 @@ function getHeritageTypes(
 /**
  * @returns The member with the given name in `type`, if it exists.
  */
-function getMemberIfExists(
-  type: ts.Type,
-  memberName: string,
-): ts.Symbol | undefined {
-  const escapedMemberName = ts.escapeLeadingUnderscores(memberName);
-  const symbolMemberMatch = type.getSymbol()?.members?.get(escapedMemberName);
-  return symbolMemberMatch ?? getPropertyOfType(type, escapedMemberName);
+function getMemberIfExists(type: Type, memberName: string): Symbol | undefined {
+  const escapedMemberName = escapeLeadingUnderscores(memberName);
+  const symbolMemberMatch = type
+    .getSymbol()
+    ?.getMembers()
+    .get(escapedMemberName);
+  return symbolMemberMatch ?? getPropertyOfType(type, memberName);
 }
 
 function isStaticMember(node: AST.AnyNode): boolean {

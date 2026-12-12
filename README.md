@@ -7,7 +7,6 @@ tsl is an extension of tsc for type-aware linting. It's designed to be used in c
 - Run type-aware rules [faster](https://github.com/ArnaudBarre/tsl/issues/3) than [typescript-eslint](https://typescript-eslint.io/)
 - Type safe config with custom rules in TypeScript
 - Project-wide rules (experimental)
-- No [IDE caching issue](https://typescript-eslint.io/troubleshooting/faqs/general/#changes-to-one-file-are-not-reflected-when-linting-other-files-in-my-ide)
 - Something missing? Look at the [roadmap](https://github.com/ArnaudBarre/tsl/issues/4) or [open an issue](https://github.com/ArnaudBarre/tsl/issues/new)
 
 ## What is type-aware linting?
@@ -46,11 +45,13 @@ npm install -D tsl
 ```
 
 > [!NOTE]  
-> TS >=5.8 is expected as a peer dependency.
+> tsl 2 runs on the TypeScript 7 API: `typescript@~7.1.1-rc` is expected as a peer dependency. For TypeScript 5.8 to 6.0, use tsl 1.
+>
+> [tsrs](https://github.com/oxc-project/tsrs) 7.1.0-rc versions also work, by installing tsrs as `typescript`: `npm install -D typescript@npm:tsrs@7.1.0-rc.4`.
 
 ### Add a configuration
 
-Add a `tsl.config.ts` file to your project root. If you don't have one, all core rules are enabled (cli only, editor integration requires a config).
+Add a `tsl.config.ts` file to your project root. If you don't have one, all core rules are enabled.
 
 You can either enable all core rules and disable some of them or update options if needed,
 
@@ -95,23 +96,6 @@ If you are using typescript-eslint, you can import the rules supported by tsl wi
 npx tsl --migrate
 ```
 
-### Add the TypeScript plugin
-
-Instead of developing multiple plugins for each IDE, tsl provides a compiler plugin that can be used to display diagnostics in the editor and provide suggestions.
-
-In your `tsconfig.json` add the following:
-
-```json
-{
-  "compilerOptions": {
-    "plugins": [{ "name": "tsl/plugin" }]
-  }
-}
-```
-
-> [!IMPORTANT]
-> If you use VS Code, you need to run the "TypeScript: Select TypeScript Version" command (when viewing a TS file) and choose "Use Workspace Version".
-
 ### Add the patches
 
 Rules like [prefer-promise-reject-errors](https://typescript-eslint.io/rules/prefer-promise-reject-errors/) and [use-unknown-in-catch-callback-variable](https://typescript-eslint.io/rules/use-unknown-in-catch-callback-variable/) in typescript-eslint are implemented with patches to override the builtin types. To do so, add the following to your `tsconfig.json`:
@@ -128,7 +112,7 @@ They can also be added individually with `tsl/patches/promiseRejectError` or `ts
 
 ### Update your scripts to run the linter
 
-To avoid parsing and typechecking twice your codebase, tsl runs first tsc via the Node API and then runs the rules on the TS AST.
+To avoid parsing and typechecking twice your codebase, tsl runs first tsc via the TypeScript API and then runs the rules on the TS AST.
 
 ```diff
 {
@@ -166,16 +150,6 @@ Everything in node_modules is ignored by default. If you want to ignore generate
 ```ts
 defineConfig({
   ignore: ["src/generated/"],
-});
-```
-
-### diagnosticCategory
-
-To differentiate tsl reports from TS errors, tsl diagnostics are reported by default as warnings. If you prefer having only red squiggles, you can set the `diagnosticCategory` option to `"error"`.
-
-```ts
-defineConfig({
-  diagnosticCategory: "error",
 });
 ```
 
@@ -222,13 +196,16 @@ Writing custom rules is part of the core values of tsl.
 
 Rules run on the TS AST, which is less known than ESTree but allows to query type information for a given node with `context.checker.getTypeAtLocation(node)`. Use [ast-explorer.dev](https://ast-explorer.dev/#eNo9zEEKwjAQheGrxLdSKG5ctV5AcO9qNiEdQmSYCUlVpPTuTSl0+72fN0Mw4O2/voaS8oQOucH0z3xAaBBMqwlfxeKZ8GARcz8rMp4Ilztpy6xlM6lzBPEaPz7yi0tNpoTB9X23b/vtM+m48Y10wbIChCAraw==) to explore the AST. To explore type information, use [ts-ast-viewer](https://ts-ast-viewer.com/).
 
-By default, the TS AST is, funny enough, poorly typed. That's why tsl ships with rewritten AST types that allows for type narrowing and exhaustive switches.
+The TS 7 API declares broad node categories as base interfaces (`Expression = ExpressionBase`). tsl ships AST types generated from these declarations where each category is the union of its nodes, and each node has a typed `parent`, which allows for type narrowing and exhaustive switches.
+
+The checker is the one of the TypeScript 7 API (`typescript/sync`): each call is a synchronous request to the TypeScript process, so prefer checking the AST before asking for types.
 
 To help build rules, a few common utils are available on `context.utils`, and `context.checker` is overridden with some type changes.
 
 ```ts
 import { type AST, core, defineConfig } from "tsl";
-import { SyntaxKind, TypeFlags } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import { TypeFlags } from "typescript/sync";
 
 export default defineConfig({
   rules: [
@@ -308,9 +285,6 @@ export default defineConfig({
   ],
 });
 ```
-
-> [!CAUTION]
-> Project-wide rules only run in the CLI, they are not reported in the IDE.
 
 > [!CAUTION]
 > Project-wide rules declared inside overrides are aggregated separately: `aggregate` is called once with the files matching the override, and once with the other files.
@@ -393,79 +367,9 @@ Use `defineRule` and `createRulesSet` that are used for the core rules. You can 
 
 ## FAQ
 
-### What about [tsgo](https://github.com/microsoft/typescript-go)?
+### What about editor integration?
 
-I still have to investigate how the language service integration will work with inter-process communication. Probably most of the main rules will have to be ported to Go to be efficient, but having them ported to the TS AST is still a useful step.
-
-### What about [Biome](https://biomejs.dev/) type-aware support?
-
-Biome 2 introduced a first type-aware lint rule (noFloatingPromises) without using the TypeScript compiler. While I agree that detecting if a function returns a promise doesn't require full type information, various type aware rules require to know if a variable is nullable or not (restrictedTemplateExpressions, restrictedPlusOperands) and this will be hard to implement without the TypeScript compiler for web codebases where most types come from the DB and are resolved through this kind of types:
-
-<details>
-
-<summary>Extract of Prisma types</summary>
-
-```ts
-export declare type GetPayloadResult<
-  Base extends Record<any, any>,
-  R extends InternalArgs["result"][string],
-> = Omit<Base, GetPayloadResultExtensionKeys<R>>
-  & GetPayloadResultExtensionObject<R>;
-
-export declare type GetPayloadResultExtensionKeys<
-  R extends InternalArgs["result"][string],
-  KR extends keyof R = string extends keyof R ? never : keyof R,
-> = KR;
-
-export declare type GetPayloadResultExtensionObject<
-  R extends InternalArgs["result"][string],
-> = {
-  [K in GetPayloadResultExtensionKeys<R>]: R[K] extends () => {
-    compute: (...args: any) => infer C;
-  }
-    ? C
-    : never;
-};
-
-export type $UserPayload<
-  ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs,
-> = {
-  name: "User";
-  objects: {
-    analytics: Prisma.$AnalyticsEventPayload<ExtArgs>[];
-  };
-  scalars: $Extensions.GetPayloadResult<
-    {
-      uuid: string;
-      createdAt: Date;
-      updatedAt: Date;
-      username: string;
-      firstName: string | null;
-      lastName: string | null;
-    },
-    ExtArgs["result"]["user"]
-  >;
-  composites: {};
-};
-
-type UserGetPayload<S extends boolean | null | undefined | UserDefaultArgs> =
-  $Result.GetResult<Prisma.$UserPayload, S>;
-
-// prettier-ignore
-export interface UserDelegate<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs, ClientOptions = {}> {
-  [K: symbol]: { types: Prisma.TypeMap<ExtArgs>['model']['User'], meta: { name: 'User' } }
-  findUnique<T extends UserFindUniqueArgs>(args: SelectSubset<T, UserFindUniqueArgs<ExtArgs>>): Prisma__UserClient<$Result.GetResult<Prisma.$UserPayload<ExtArgs>, T,"findUnique", ClientOptions> | null, null, ExtArgs, ClientOptions>
-  findUniqueOrThrow<T extends UserFindUniqueOrThrowArgs>(args: SelectSubset<T, UserFindUniqueOrThrowArgs<ExtArgs>>): Prisma__UserClient<$Result.GetResult<Prisma.$UserPayload<ExtArgs>, T, "findUniqueOrThrow", ClientOptions>, never, ExtArgs, ClientOptions>
-  findFirst<T extends UserFindFirstArgs>(args?: SelectSubset<T, UserFindFirstArgs<ExtArgs>>): Prisma__UserClient<$Result.GetResult<Prisma.$UserPayload<ExtArgs>, T,"findFirst", ClientOptions> | null, null, ExtArgs, ClientOptions>
-  findFirstOrThrow<T extends UserFindFirstOrThrowArgs>(args?: SelectSubset<T, UserFindFirstOrThrowArgs<ExtArgs>>): Prisma__UserClient<$Result.GetResult<Prisma.$UserPayload<ExtArgs>, T, "findFirstOrThrow", ClientOptions>, never, ExtArgs, ClientOptions>
-  findMany<T extends UserFindManyArgs>(args?: SelectSubset<T, UserFindManyArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$UserPayload<ExtArgs>, T,"findMany", ClientOptions>>
-  create<T extends UserCreateArgs>(args: SelectSubset<T, UserCreateArgs<ExtArgs>>): Prisma__UserClient<$Result.GetResult<Prisma.$UserPayload<ExtArgs>, T, "create", ClientOptions>, never, ExtArgs, ClientOptions>
-  createMany<T extends UserCreateManyArgs>(args?: SelectSubset<T, UserCreateManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
-  // More methods...
-}
-```
-
-</details>
+tsl 1 provided a TypeScript plugin to display reports in the editor. TypeScript 7 doesn't support TS server plugins anymore, so tsl 2 is CLI only. If you need editor integration, you can keep using tsl 1 with TypeScript 6.
 
 ## Thanks
 

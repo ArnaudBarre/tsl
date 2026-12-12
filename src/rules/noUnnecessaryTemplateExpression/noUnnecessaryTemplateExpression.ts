@@ -1,4 +1,5 @@
-import ts, { SyntaxKind, TypeFlags } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import { type Type, TypeFlags } from "typescript/sync";
 import type { AST, Context } from "../../types.ts";
 import { defineRule } from "../_utils/index.ts";
 
@@ -139,7 +140,8 @@ export const noUnnecessaryTemplateExpression = defineRule(() => ({
           if (
             type.kind === SyntaxKind.LiteralType
             && type.literal.kind === SyntaxKind.StringLiteral
-            && isWhitespace(type.literal.text)
+            // LiteralTypeNode.literal is typed as Node in the TS 7 AST
+            && isWhitespace((type.literal as AST.StringLiteral).text)
             && startsWithNewLine(span.literal.text)
           ) {
             // Allow making trailing whitespace visible
@@ -187,16 +189,16 @@ function isUnderlyingTypeString(
 ): expression is AST.Identifier | AST.StringLiteral {
   const type = context.utils.getConstrainedTypeAtLocation(expression);
 
-  const isString = (t: ts.Type): boolean => {
+  const isString = (t: Type): boolean => {
     return context.utils.typeHasFlag(t, TypeFlags.StringLike);
   };
 
-  if (type.isUnion()) {
-    return type.types.every(isString);
+  if (type.isUnionType()) {
+    return type.getTypes().every(isString);
   }
 
-  if (type.isIntersection()) {
-    return type.types.some(isString);
+  if (type.isIntersectionType()) {
+    return type.getTypes().some(isString);
   }
 
   return isString(type);

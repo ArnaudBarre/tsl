@@ -1,4 +1,4 @@
-import { SyntaxKind } from "typescript";
+import { SyntaxKind } from "typescript/ast";
 import { defineRule } from "../_utils/index.ts";
 
 const validIdentifier = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/u;
