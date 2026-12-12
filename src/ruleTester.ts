@@ -110,8 +110,8 @@ const defaultCompilerOptions = {
   types: [],
 } satisfies ts.CompilerOptions;
 
-const typeFocus = process.argv[3];
-const indexFocus = process.argv[4];
+const typeFocus = process.argv[2];
+const indexFocus = process.argv[3];
 
 export type ValidTestCase<TRule extends (options?: any) => Rule<unknown>> =
   | ProjectWideCaseProps<TRule>

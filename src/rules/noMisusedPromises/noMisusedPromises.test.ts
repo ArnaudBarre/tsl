@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import assert from "node:assert";
+import { test } from "node:test";
 import { ruleTester } from "../../ruleTester.ts";
 import { messages, noMisusedPromises } from "./noMisusedPromises.ts";
 
@@ -2344,5 +2345,5 @@ const a: A = {
       },
     ],
   });
-  expect(hasError).toEqual(false);
+  assert.equal(hasError, false);
 });
