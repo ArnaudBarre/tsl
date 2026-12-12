@@ -264,12 +264,18 @@ function checkArguments(
     return;
   }
 
-  const voidArgs = voidFunctionArguments(context, node);
+  if (!node.arguments) return;
+  // Only arguments that can be functions can be reported: skip the type queries for the others
+  const candidates = new Set<number>();
+  for (const [index, argument] of node.arguments.entries()) {
+    if (!cannotBeFunction(argument)) candidates.add(index);
+  }
+  if (candidates.size === 0) return;
+
+  const voidArgs = voidFunctionArguments(context, node, candidates);
   if (voidArgs.size === 0) {
     return;
   }
-
-  if (!node.arguments) return;
 
   for (const [index, argument] of node.arguments.entries()) {
     if (!voidArgs.has(index)) {
@@ -287,6 +293,7 @@ function checkAssignment(
   node: AST.BinaryExpression,
 ): void {
   if (!isAssignmentExpression(node.operatorToken)) return;
+  if (cannotBeFunction(node.right)) return;
   const varType = context.checker.getTypeAtLocation(node.left);
   if (!isVoidReturningFunctionType(context, node.left, varType)) {
     return;
@@ -301,7 +308,12 @@ function checkVariableDeclaration(
   context: Context<Data>,
   node: AST.VariableDeclaration,
 ): void {
-  if (node.initializer === undefined) {
+  // Without a type annotation, the variable type comes from the initializer
+  if (
+    node.type === undefined
+    || node.initializer === undefined
+    || cannotBeFunction(node.initializer)
+  ) {
     return;
   }
 
@@ -322,6 +334,7 @@ function checkPropertyAssignment(
   context: Context<Data>,
   node: AST.PropertyAssignment,
 ) {
+  if (cannotBeFunction(node.initializer)) return;
   const contextualType = context.checker.getContextualType(node.initializer);
   if (
     contextualType !== undefined
@@ -413,7 +426,7 @@ function checkReturnStatement(
   context: Context<Data>,
   node: AST.ReturnStatement,
 ): void {
-  if (!node.expression) return;
+  if (!node.expression || cannotBeFunction(node.expression)) return;
   const contextualType = context.checker.getContextualType(node.expression);
   if (
     contextualType !== undefined
@@ -518,11 +531,12 @@ function checkJSXAttribute(
   }
   const expressionContainer = node.initializer;
   const expression = node.initializer.expression;
+  if (!expression || cannotBeFunction(expression)) return;
   const contextualType = context.checker.getContextualType(expressionContainer);
   if (
     contextualType !== undefined
     && isVoidReturningFunctionType(context, expressionContainer, contextualType)
-    && returnsThenable(context, expression!)
+    && returnsThenable(context, expression)
   ) {
     context.report({
       node: node.initializer,
@@ -669,6 +683,8 @@ function checkThenableOrVoidArgument(
 function voidFunctionArguments(
   context: Context<Data>,
   node: AST.CallExpression | AST.NewExpression,
+  /** Indices of the arguments that can be functions, only those are checked */
+  candidates: Set<number>,
 ): Set<number> {
   // 'new' can be used without any arguments, as in 'let b = new Object;'
   // In this case, there are no argument positions to check, so return early.
@@ -677,6 +693,7 @@ function voidFunctionArguments(
   }
   const thenableReturnIndices = new Set<number>();
   const voidReturnIndices = new Set<number>();
+  const lastCandidate = Math.max(...candidates);
   const type = context.checker.getTypeAtLocation(node.expression);
 
   // We can't use checker.getResolvedSignature because it prefers an early '() => void' over a later '() => Promise<void>'
@@ -689,7 +706,14 @@ function voidFunctionArguments(
         ? subType.getCallSignatures()
         : subType.getConstructSignatures();
     for (const signature of signatures) {
-      for (const [index, parameter] of signature.getParameters().entries()) {
+      const parameters = signature.getParameters();
+      for (const [index, parameter] of parameters.entries()) {
+        // Parameters after the last candidate only match non-candidate arguments
+        if (index > lastCandidate) break;
+        // Only the last parameter can be a rest parameter covering later candidates
+        if (!candidates.has(index) && index !== parameters.length - 1) {
+          continue;
+        }
         const decl = parameter.valueDeclaration;
         let type = context.checker.getTypeOfSymbolAtLocation(
           parameter,
@@ -708,6 +732,7 @@ function voidFunctionArguments(
             // 'param: MaybeVoidFunction'
             type = context.checker.getTypeArguments(type)[0];
             for (let i = index; i < node.arguments.length; i++) {
+              if (!candidates.has(i)) continue;
               checkThenableOrVoidArgument(
                 context,
                 node,
@@ -726,6 +751,7 @@ function voidFunctionArguments(
               i < node.arguments.length && i - index < typeArgs.length;
               i++
             ) {
+              if (!candidates.has(i)) continue;
               checkThenableOrVoidArgument(
                 context,
                 node,
@@ -736,7 +762,7 @@ function voidFunctionArguments(
               );
             }
           }
-        } else {
+        } else if (candidates.has(index)) {
           checkThenableOrVoidArgument(
             context,
             node,
@@ -858,4 +884,51 @@ function isStaticMember(node: AST.AnyNode): boolean {
       || node.kind === SyntaxKind.PropertyDeclaration)
     && hasModifier(node, SyntaxKind.StaticKeyword)
   );
+}
+
+const valueBinaryOperators = new Set<SyntaxKind>([
+  SyntaxKind.AmpersandAmpersandToken,
+  SyntaxKind.BarBarToken,
+  SyntaxKind.QuestionQuestionToken,
+  SyntaxKind.CommaToken,
+  SyntaxKind.EqualsToken,
+  SyntaxKind.AmpersandAmpersandEqualsToken,
+  SyntaxKind.BarBarEqualsToken,
+  SyntaxKind.QuestionQuestionEqualsToken,
+]);
+
+/**
+ * Expressions whose type never has call signatures, so they can't be a function
+ * returning a thenable. Checked before querying types, which is the costly part.
+ */
+function cannotBeFunction(node: AST.Expression): boolean {
+  let expression = node;
+  while (expression.kind === SyntaxKind.ParenthesizedExpression) {
+    expression = expression.expression;
+  }
+  switch (expression.kind) {
+    case SyntaxKind.StringLiteral:
+    case SyntaxKind.NumericLiteral:
+    case SyntaxKind.BigIntLiteral:
+    case SyntaxKind.RegularExpressionLiteral:
+    case SyntaxKind.NoSubstitutionTemplateLiteral:
+    case SyntaxKind.TemplateExpression:
+    case SyntaxKind.TrueKeyword:
+    case SyntaxKind.FalseKeyword:
+    case SyntaxKind.NullKeyword:
+    case SyntaxKind.ObjectLiteralExpression:
+    case SyntaxKind.ArrayLiteralExpression:
+    case SyntaxKind.PrefixUnaryExpression:
+    case SyntaxKind.PostfixUnaryExpression:
+    case SyntaxKind.TypeOfExpression:
+    case SyntaxKind.VoidExpression:
+    case SyntaxKind.DeleteExpression:
+      return true;
+    case SyntaxKind.BinaryExpression:
+      // Arithmetic, comparison, `in` and `instanceof` produce primitives,
+      // logical, comma and assignment operators return one of their operands
+      return !valueBinaryOperators.has(expression.operatorToken.kind);
+    default:
+      return false;
+  }
 }
