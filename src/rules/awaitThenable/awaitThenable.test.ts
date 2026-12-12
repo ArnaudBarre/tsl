@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import assert from "node:assert";
+import { test } from "node:test";
 import { ruleTester } from "../../ruleTester.ts";
 import { awaitThenable, messages } from "./awaitThenable.ts";
 
@@ -970,5 +971,5 @@ class C<R extends number> {
       },
     ],
   });
-  expect(hasError).toEqual(false);
+  assert.equal(hasError, false);
 });

@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import assert from "node:assert";
+import { test } from "node:test";
 import { ruleTester } from "../../ruleTester.ts";
 import {
   messages,
@@ -342,5 +343,5 @@ function first<T extends string | number>(array: ArrayLike<T>): T | null {
       },
     ],
   });
-  expect(hasError).toEqual(false);
+  assert.equal(hasError, false);
 });

@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import assert from "node:assert";
+import { test } from "node:test";
 import { ruleTester } from "../../ruleTester.ts";
 import { messages, preferFind } from "./preferFind.ts";
 
@@ -392,5 +393,5 @@ declare const spreadArgs: [(x: unknown) => boolean];
       },
     ],
   });
-  expect(hasError).toEqual(false);
+  assert.equal(hasError, false);
 });

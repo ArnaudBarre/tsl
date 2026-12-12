@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import assert from "node:assert";
+import { test } from "node:test";
 import { ruleTester } from "../../ruleTester.ts";
 import { messages, returnAwait } from "./returnAwait.ts";
 
@@ -554,5 +555,5 @@ async function f() {
       },
     ],
   });
-  expect(hasError).toEqual(false);
+  assert.equal(hasError, false);
 });

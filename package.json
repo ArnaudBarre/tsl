@@ -7,11 +7,10 @@
   "author": "Arnaud Barré (https://github.com/ArnaudBarre)",
   "type": "module",
   "scripts": {
-    "postinstall": "patch-package && cd dev-plugin && bun link && cd .. && bun link dev-plugin --ignore-scripts",
+    "postinstall": "cd dev-plugin && bun link && cd .. && bun link dev-plugin --ignore-scripts",
     "dev": "esbuild --bundle dev-plugin/index.ts --outfile=dev-plugin/index.js --platform=node --format=cjs --external:esbuild --watch",
     "codegen": "bun scripts/codegen.ts",
-    "import": "bun scripts/import-rule.ts",
-    "test": "bun test",
+    "test": "node --test 'src/**/*.test.ts'",
     "build": "bun scripts/bundle.ts && tsc -p tsconfig.dist.json && cd dist && publint",
     "tsl": "bun src/cli-entrypoint.ts",
     "format": "oxfmt",
@@ -23,10 +22,9 @@
     "ts-api-utils": "^2.5.0"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.5",
+    "@types/node": "^24.12.2",
     "@types/react": "^19.3.3",
     "oxfmt": "^0.81.0",
-    "patch-package": "^8.0.1",
     "publint": "^0.3.25",
     "tsdown": "^0.23.8",
     "typescript": "~6.0"

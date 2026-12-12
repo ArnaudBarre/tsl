@@ -22,4 +22,10 @@ export default defineConfig({
       allowNullableBoolean: true,
     }),
   ],
+  overrides: [
+    {
+      files: [".test.ts"],
+      rules: [core.noFloatingPromises({ allowList: ["test"] })],
+    },
+  ],
 });
