@@ -1,4 +1,4 @@
-import { SyntaxKind } from "typescript";
+import { SyntaxKind } from "typescript/ast";
 import type { AST, Context, Suggestion } from "../../types.ts";
 import { compareNodes } from "../_utils/compareNodes.ts";
 import { defineRule, getTypeName, isLiteralKind } from "../_utils/index.ts";

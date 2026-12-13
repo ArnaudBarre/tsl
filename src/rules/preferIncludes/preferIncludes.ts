@@ -1,4 +1,5 @@
-import ts, { SyntaxKind } from "typescript";
+import type { Node } from "typescript/ast";
+import { isFunctionLike, SyntaxKind } from "typescript/ast";
 import { defineRule } from "../_utils/index.ts";
 
 export const messages = {
@@ -46,9 +47,9 @@ export const preferIncludes = defineRule(() => ({
           return;
       }
       // Get the symbol of `indexOf` method.
-      const indexOfMethodDeclarations = context.checker
-        .getSymbolAtLocation(node.name)
-        ?.getDeclarations();
+      const indexOfMethodDeclarations = context.checker.getSymbolAtLocation(
+        node.name,
+      )?.declarations;
       if (
         indexOfMethodDeclarations == null
         || indexOfMethodDeclarations.length === 0
@@ -58,15 +59,18 @@ export const preferIncludes = defineRule(() => ({
 
       // Check if every declaration of `indexOf` method has `includes` method
       // and the two methods have the same parameters.
-      for (const instanceofMethodDecl of indexOfMethodDeclarations) {
+      for (const instanceofMethodDeclHandle of indexOfMethodDeclarations) {
+        const instanceofMethodDecl = instanceofMethodDeclHandle.resolve();
+        if (instanceofMethodDecl == null) return;
         const typeDecl = instanceofMethodDecl.parent;
         const type = context.checker.getTypeAtLocation(typeDecl);
-        const includesMethodDecl = type
-          .getProperty("includes")
-          ?.getDeclarations();
+        const includesMethodDecl = type.getProperty("includes")?.declarations;
         if (
           !includesMethodDecl?.some((includesMethodDecl) =>
-            hasSameParameters(includesMethodDecl, instanceofMethodDecl),
+            hasSameParameters(
+              includesMethodDecl.resolve(),
+              instanceofMethodDecl,
+            ),
           )
         ) {
           return;
@@ -107,11 +111,8 @@ export const preferIncludes = defineRule(() => ({
   },
 }));
 
-function hasSameParameters(
-  nodeA: ts.Declaration,
-  nodeB: ts.Declaration,
-): boolean {
-  if (!ts.isFunctionLike(nodeA) || !ts.isFunctionLike(nodeB)) {
+function hasSameParameters(nodeA: Node | undefined, nodeB: Node): boolean {
+  if (!isFunctionLike(nodeA) || !isFunctionLike(nodeB)) {
     return false;
   }
 

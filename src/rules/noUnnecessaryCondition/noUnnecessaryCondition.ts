@@ -1,13 +1,10 @@
+import { SyntaxKind } from "typescript/ast";
 import {
-  getCallSignaturesOfType,
-  isBooleanLiteralType,
-  isFalseLiteralType,
-  isFalsyType,
-  isSymbolFlagSet,
-  isTrueLiteralType,
-  isTypeParameter,
-} from "ts-api-utils";
-import ts, { SyntaxKind, TypeFlags } from "typescript";
+  SymbolFlags,
+  type Type,
+  TypeFlags,
+  TypePredicateKind,
+} from "typescript/sync";
 import type { AST, Context } from "../../types.ts";
 import { findTruthinessAssertedArgument } from "../_utils/findTruthinessAssertedArgument.ts";
 import {
@@ -20,6 +17,13 @@ import {
   isTypeRecurser,
   typeHasFlag,
 } from "../_utils/index.ts";
+import {
+  getCallSignaturesOfType,
+  isFalseLiteralType,
+  isFalsyType,
+  isSymbolFlagSet,
+  isTrueLiteralType,
+} from "../_utils/types.ts";
 
 export const messages = {
   alwaysFalsy: "Unnecessary conditional, value is always falsy.",
@@ -195,10 +199,7 @@ function isArrayIndexExpression(
 
 // Conditional is always necessary if it involves:
 //    `any` or `unknown` or a naked type variable
-function isConditionalAlwaysNecessary(
-  context: Context,
-  type: ts.Type,
-): boolean {
+function isConditionalAlwaysNecessary(context: Context, type: Type): boolean {
   return context.utils.typeOrUnionHasFlag(
     type,
     TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeVariable,
@@ -225,7 +226,7 @@ function isNullableMemberExpression(
     .getProperties()
     .find((prop) => prop.name === propertyName);
 
-  if (propertyType && isSymbolFlagSet(propertyType, ts.SymbolFlags.Optional)) {
+  if (propertyType && isSymbolFlagSet(propertyType, SymbolFlags.Optional)) {
     return true;
   }
 
@@ -423,7 +424,7 @@ function checkIfBoolExpressionIsNecessaryConditional(
   const UNDEFINED = TypeFlags.Undefined;
   const NULL = TypeFlags.Null;
   const VOID = TypeFlags.Void;
-  const isComparable = (type: ts.Type, flag: TypeFlags): boolean => {
+  const isComparable = (type: Type, flag: TypeFlags): boolean => {
     // Allow comparison to `any`, `unknown` or a naked type parameter.
     flag |=
       TypeFlags.Any
@@ -557,7 +558,7 @@ function checkCallExpression(
       context.utils.getConstrainedTypeAtLocation(callback),
     ).map((sig) => {
       const returnType = sig.getReturnType();
-      if (isTypeParameter(returnType)) {
+      if (returnType.isTypeParameter()) {
         return context.checker.getBaseConstraintOfType(returnType);
       }
       return returnType;
@@ -620,7 +621,7 @@ function checkCallExpression(
 function findTypeGuardAssertedArgument(
   context: Context,
   node: AST.CallExpression,
-): { argument: AST.Expression; asserts: boolean; type: ts.Type } | undefined {
+): { argument: AST.Expression; asserts: boolean; type: Type } | undefined {
   // If the call looks like `assert(expr1, expr2, ...c, d, e, f)`, then we can
   // only care if `expr1` or `expr2` is asserted, since anything that happens
   // within or after a spread argument is out of scope to reason about.
@@ -639,10 +640,6 @@ function findTypeGuardAssertedArgument(
 
   const callSignature = context.checker.getResolvedSignature(node);
 
-  if (callSignature == null) {
-    return undefined;
-  }
-
   const typePredicateInfo =
     context.checker.getTypePredicateOfSignature(callSignature);
 
@@ -652,8 +649,8 @@ function findTypeGuardAssertedArgument(
 
   const { kind, parameterIndex, type } = typePredicateInfo;
   if (!(
-    (kind === ts.TypePredicateKind.AssertsIdentifier
-      || kind === ts.TypePredicateKind.Identifier)
+    (kind === TypePredicateKind.AssertsIdentifier
+      || kind === TypePredicateKind.Identifier)
     && type != null
   )) {
     return undefined;
@@ -665,7 +662,7 @@ function findTypeGuardAssertedArgument(
 
   return {
     argument: checkableArguments[parameterIndex],
-    asserts: kind === ts.TypePredicateKind.AssertsIdentifier,
+    asserts: kind === TypePredicateKind.AssertsIdentifier,
     type,
   };
 }
@@ -685,15 +682,18 @@ function optionChainContainsOptionArrayIndex(
 
 function isNullablePropertyType(
   context: Context,
-  objType: ts.Type,
-  propertyType: ts.Type,
+  objType: Type,
+  propertyType: Type,
 ): boolean {
-  if (propertyType.isUnion()) {
-    return propertyType.types.some((type) =>
-      isNullablePropertyType(context, objType, type),
-    );
+  if (propertyType.isUnionType()) {
+    return propertyType
+      .getTypes()
+      .some((type) => isNullablePropertyType(context, objType, type));
   }
-  if (propertyType.isNumberLiteral() || propertyType.isStringLiteral()) {
+  if (
+    propertyType.isNumberLiteralType()
+    || propertyType.isStringLiteralType()
+  ) {
     const propType = getTypeOfPropertyOfName(
       context,
       objType,
@@ -709,7 +709,7 @@ function isNullablePropertyType(
     .some((info) => getTypeName(context.checker, info.keyType) === typeName);
 }
 
-function isNullableType(context: Context, type: ts.Type): boolean {
+function isNullableType(context: Context, type: Type): boolean {
   return context.utils.typeOrUnionHasFlag(
     type,
     TypeFlags.Any
@@ -722,10 +722,10 @@ function isNullableType(context: Context, type: ts.Type): boolean {
 
 function getTypeOfPropertyOfName(
   context: Context,
-  type: ts.Type,
+  type: Type,
   name: string,
-  escapedName?: ts.__String,
-): ts.Type | undefined {
+  escapedName?: string,
+): Type | undefined {
   // Most names are directly usable in the checker and aren't different from escaped names
   if (
     escapedName === undefined
@@ -762,8 +762,8 @@ function isMemberExpressionNullableOriginFromObject(
     node.kind === SyntaxKind.PropertyAccessExpression
       ? node.name
       : node.argumentExpression;
-  if (prevType.isUnion() && property.kind === SyntaxKind.Identifier) {
-    const isOwnNullable = prevType.types.some((type) => {
+  if (prevType.isUnionType() && property.kind === SyntaxKind.Identifier) {
+    const isOwnNullable = prevType.getTypes().some((type) => {
       if (node.kind === SyntaxKind.ElementAccessExpression) {
         const propertyType = context.utils.getConstrainedTypeAtLocation(
           node.argumentExpression,
@@ -785,7 +785,7 @@ function isMemberExpressionNullableOriginFromObject(
         return (
           isStringTypeName
           && (usingNoUncheckedIndexedAccess
-            || isNullableType(context, info.type))
+            || isNullableType(context, info.valueType))
         );
       });
     });
@@ -800,8 +800,8 @@ function isCallExpressionNullableOriginFromCallee(
 ): boolean {
   const prevType = context.utils.getConstrainedTypeAtLocation(node.expression);
 
-  if (prevType.isUnion()) {
-    const isOwnNullable = prevType.types.some((type) => {
+  if (prevType.isUnionType()) {
+    const isOwnNullable = prevType.getTypes().some((type) => {
       const signatures = type.getCallSignatures();
       return signatures.some((sig) =>
         isNullableType(context, sig.getReturnType()),
@@ -867,9 +867,9 @@ function checkOptionalChain(
 }
 
 // Truthiness utilities
-function isPossiblyFalsy(type: ts.Type): boolean {
+function isPossiblyFalsy(type: Type): boolean {
   return isTypeRecurser(type, (t) => {
-    return t.isLiteral()
+    return t.isLiteralType()
       ? !Boolean(getValueOfLiteralType(t))
       : t.flags === TypeFlags.Any
           || t.flags === TypeFlags.Unknown
@@ -884,7 +884,7 @@ function isPossiblyFalsy(type: ts.Type): boolean {
   });
 }
 
-const isPossiblyTruthy = (context: Context, type: ts.Type): boolean =>
+const isPossiblyTruthy = (context: Context, type: Type): boolean =>
   context.utils.unionConstituents(type).some((type) =>
     // It is possible to define intersections that are always falsy,
     // like `"" & { __brand: string }`.
@@ -896,18 +896,17 @@ const isPossiblyTruthy = (context: Context, type: ts.Type): boolean =>
 // Nullish utilities
 const nullishFlag = TypeFlags.Undefined | TypeFlags.Null;
 
-const isAlwaysNullish = (context: Context, type: ts.Type): boolean =>
+const isAlwaysNullish = (context: Context, type: Type): boolean =>
   context.utils
     .unionConstituents(type)
     .every((type) => typeHasFlag(type, nullishFlag));
 
 function toStaticValue(
-  type: ts.Type,
+  type: Type,
 ):
   | { value: bigint | boolean | number | string | null | undefined }
   | undefined {
-  // type.isLiteral() only covers numbers/bigints and strings, hence the rest of the branches.
-  if (isBooleanLiteralType(type)) {
+  if (type.isBooleanLiteralType()) {
     return { value: isTrueLiteralType(type) };
   }
   if (type.flags === TypeFlags.Undefined) {
@@ -916,7 +915,7 @@ function toStaticValue(
   if (type.flags === TypeFlags.Null) {
     return { value: null };
   }
-  if (type.isLiteral()) {
+  if (type.isLiteralType()) {
     return { value: getValueOfLiteralType(type) };
   }
 

@@ -1,26 +1,27 @@
-import { isTypeParameter } from "ts-api-utils";
-import ts from "typescript";
-import type { AST, Context } from "../../types";
+import { SymbolFlags, type Symbol, type Type } from "typescript/sync";
+import type { AST, Context } from "../../types.ts";
 import { typeHasSymbolFlag } from "./index.ts";
 
+type ProgramAndChecker = Pick<Context, "program" | "checker">;
+
 export function isBuiltinSymbolLike(
-  program: ts.Program,
-  type: ts.Type,
+  context: ProgramAndChecker,
+  type: Type,
   symbolName: string | string[],
 ): boolean {
-  return isBuiltinSymbolLikeRecurser(program, type, (subType) => {
+  return isBuiltinSymbolLikeRecurser(context, type, (subType) => {
     const symbol = subType.getSymbol();
     if (!symbol) {
       return false;
     }
 
-    const actualSymbolName = symbol.getName();
+    const actualSymbolName = symbol.name;
 
     if (
       (Array.isArray(symbolName)
         ? symbolName.some((name) => actualSymbolName === name)
         : actualSymbolName === symbolName)
-      && isSymbolFromDefaultLibrary(program, symbol)
+      && isSymbolFromDefaultLibrary(context, symbol)
     ) {
       return true;
     }
@@ -30,25 +31,25 @@ export function isBuiltinSymbolLike(
 }
 
 function isBuiltinSymbolLikeRecurser(
-  program: ts.Program,
-  type: ts.Type,
-  predicate: (subType: ts.Type) => boolean | null,
+  context: ProgramAndChecker,
+  type: Type,
+  predicate: (subType: Type) => boolean | null,
 ): boolean {
-  if (type.isIntersection()) {
-    return type.types.some((t) =>
-      isBuiltinSymbolLikeRecurser(program, t, predicate),
-    );
+  if (type.isIntersectionType()) {
+    return type
+      .getTypes()
+      .some((t) => isBuiltinSymbolLikeRecurser(context, t, predicate));
   }
-  if (type.isUnion()) {
-    return type.types.every((t) =>
-      isBuiltinSymbolLikeRecurser(program, t, predicate),
-    );
+  if (type.isUnionType()) {
+    return type
+      .getTypes()
+      .every((t) => isBuiltinSymbolLikeRecurser(context, t, predicate));
   }
-  if (isTypeParameter(type)) {
+  if (type.isTypeParameter()) {
     const t = type.getConstraint();
 
     if (t) {
-      return isBuiltinSymbolLikeRecurser(program, t, predicate);
+      return isBuiltinSymbolLikeRecurser(context, t, predicate);
     }
 
     return false;
@@ -59,12 +60,12 @@ function isBuiltinSymbolLikeRecurser(
     return predicateResult;
   }
 
-  if (
-    typeHasSymbolFlag(type, ts.SymbolFlags.Class | ts.SymbolFlags.Interface)
-  ) {
-    const checker = program.getTypeChecker();
-    for (const baseType of checker.getBaseTypes(type as ts.InterfaceType)) {
-      if (isBuiltinSymbolLikeRecurser(program, baseType, predicate)) {
+  if (typeHasSymbolFlag(type, SymbolFlags.Class | SymbolFlags.Interface)) {
+    // TS 7 returns no base types for an instantiated reference (MyPromise<number>),
+    // they are on its target (MyPromise<T>)
+    const target = type.isTypeReference() ? type.getTarget() : type;
+    for (const baseType of target.getBaseTypes() ?? []) {
+      if (isBuiltinSymbolLikeRecurser(context, baseType, predicate)) {
         return true;
       }
     }
@@ -77,23 +78,25 @@ export function isIdentifierFromDefaultLibrary(
   node: AST.Identifier,
 ): boolean {
   return isSymbolFromDefaultLibrary(
-    context.program,
+    context,
     context.checker.getSymbolAtLocation(node),
   );
 }
 
 export function isSymbolFromDefaultLibrary(
-  program: ts.Program,
-  symbol: ts.Symbol | undefined,
+  context: Pick<Context, "program">,
+  symbol: Symbol | undefined,
 ): boolean {
   if (!symbol) {
     return false;
   }
 
-  const declarations = symbol.getDeclarations() ?? [];
-  for (const declaration of declarations) {
-    const sourceFile = declaration.getSourceFile();
-    if (program.isSourceFileDefaultLibrary(sourceFile)) {
+  // Declarations are handles: their path is enough, no need to resolve the node
+  for (const declaration of symbol.declarations) {
+    if (
+      context.program.getSourceFileMetadataByPath(declaration.path)
+        ?.isDefaultLibrary
+    ) {
       return true;
     }
   }

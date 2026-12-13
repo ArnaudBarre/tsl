@@ -1,5 +1,5 @@
-import { getCallSignaturesOfType, isIntrinsicVoidType } from "ts-api-utils";
-import ts, { SyntaxKind, TypeFlags } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import { type Type, TypeFlags } from "typescript/sync";
 import type { AnyNode } from "../../ast.ts";
 import type { AST, Context, Suggestion } from "../../types.ts";
 import {
@@ -7,6 +7,10 @@ import {
   getParentFunctionNode,
   isLogicalExpression,
 } from "../_utils/index.ts";
+import {
+  getCallSignaturesOfType,
+  isIntrinsicVoidType,
+} from "../_utils/types.ts";
 
 export const messages = {
   invalidVoidExpr:
@@ -388,7 +392,7 @@ export const noConfusingVoidExpression = defineRule(
 
     function isFunctionReturnTypeIncludesVoid(
       context: Context,
-      functionType: ts.Type,
+      functionType: Type,
     ): boolean {
       const callSignatures = getCallSignaturesOfType(functionType);
 

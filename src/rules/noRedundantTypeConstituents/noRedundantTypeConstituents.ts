@@ -1,4 +1,5 @@
-import { SyntaxKind, type Type, TypeFlags } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import { type Type, TypeFlags } from "typescript/sync";
 import type { TypeNode } from "../../ast.ts";
 import type { AST, Context } from "../../types.ts";
 import { defineRule } from "../_utils/index.ts";
@@ -170,8 +171,12 @@ const skipCheckForUnion = (context: Context, type: Type) =>
   || context.utils.typeHasFlag(type, TypeFlags.TypeVariable)
   || isEnumAutocompleteHack(type);
 
-const isEnumAutocompleteHack = (type: Type) =>
-  type.isIntersection()
-  && type.types.length === 2
-  && type.types.some((t) => t.flags === TypeFlags.String)
-  && type.types.some((t) => t.flags === TypeFlags.Object);
+const isEnumAutocompleteHack = (type: Type) => {
+  if (!type.isIntersectionType()) return false;
+  const types = type.getTypes();
+  return (
+    types.length === 2
+    && types.some((t) => t.flags === TypeFlags.String)
+    && types.some((t) => t.flags === TypeFlags.Object)
+  );
+};

@@ -1,5 +1,5 @@
-import { isTypeParameter } from "ts-api-utils";
-import ts, { SyntaxKind, TypeFlags } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import { SymbolFlags, type Type, TypeFlags } from "typescript/sync";
 import type { AST, Context, Suggestion } from "../../types.ts";
 import {
   defineRule,
@@ -81,24 +81,27 @@ export const noUselessDefaultAssignment = defineRule(() => ({
         const signatures = contextualType.getCallSignatures();
         if (
           signatures.length === 0
-          || (signatures[0].getDeclaration() as AST.AnyNode) === node.parent
+          || signatures[0].declaration?.resolve() === node.parent
         ) {
           return;
         }
         const params = signatures[0].getParameters();
         const paramSymbol = params.at(paramIndex);
         if (!paramSymbol) return;
+        const paramDeclaration = paramSymbol.valueDeclaration;
         if (
-          paramSymbol.valueDeclaration
-          && ts.isParameter(paramSymbol.valueDeclaration)
-          && paramSymbol.valueDeclaration.dotDotDotToken != null
+          paramDeclaration?.kind === SyntaxKind.Parameter
+          // the handle kind guarantees the resolved node is a parameter
+          && (
+            paramDeclaration.resolve() as AST.ParameterDeclaration | undefined
+          )?.dotDotDotToken != null
         ) {
           return;
         }
-        if ((paramSymbol.flags & ts.SymbolFlags.Optional) === 0) {
+        if ((paramSymbol.flags & SymbolFlags.Optional) === 0) {
           const paramType = context.checker.getTypeOfSymbol(paramSymbol);
           if (
-            !isTypeParameter(paramType)
+            !paramType.isTypeParameter()
             && !canBeUndefined(context, paramType)
           ) {
             report(context, node, messages.uselessDefaultParameter);
@@ -132,13 +135,14 @@ function getPropertyName(key: AST.PropertyName): string | null {
 function getTypeOfProperty(
   context: Context,
   node: AST.BindingElement,
-): ts.Type | null {
+): Type | null {
   const objectPattern = node.parent;
   const sourceType = getSourceTypeForPattern(context, objectPattern);
   if (!sourceType) return null;
   const nameNode = node.propertyName ?? node.name;
   if (
-    nameNode.kind === SyntaxKind.ObjectBindingPattern
+    nameNode === undefined
+    || nameNode.kind === SyntaxKind.ObjectBindingPattern
     || nameNode.kind === SyntaxKind.ArrayBindingPattern
   ) {
     return null;
@@ -147,7 +151,7 @@ function getTypeOfProperty(
   if (!propertyName) return null;
   const symbol = sourceType.getProperty(propertyName);
   if (!symbol) return null;
-  if (symbol.flags & ts.SymbolFlags.Optional) {
+  if (symbol.flags & SymbolFlags.Optional) {
     const parent = objectPattern.parent;
     if (
       parent.kind === SyntaxKind.VariableDeclaration
@@ -162,7 +166,7 @@ function getTypeOfProperty(
   return context.checker.getTypeOfSymbol(symbol);
 }
 
-function canBeUndefined(context: Context, type: ts.Type): boolean {
+function canBeUndefined(context: Context, type: Type): boolean {
   return context.utils.typeOrUnionHasFlag(
     type,
     TypeFlags.Undefined | TypeFlags.Any | TypeFlags.Unknown,
@@ -172,7 +176,7 @@ function canBeUndefined(context: Context, type: ts.Type): boolean {
 function getSourceTypeForPattern(
   context: Context,
   pattern: AST.ArrayBindingPattern | AST.ObjectBindingPattern,
-): ts.Type | null {
+): Type | null {
   const parent = pattern.parent;
   if (parent.kind === SyntaxKind.VariableDeclaration && parent.initializer) {
     return context.checker.getTypeAtLocation(parent.initializer);
@@ -187,8 +191,8 @@ function getSourceTypeForPattern(
       .filter((p) => p.name.getText() !== "this")
       .indexOf(parent);
     const signature = context.checker.getSignatureFromDeclaration(
-      parent.parent as unknown as ts.SignatureDeclaration,
-    )!;
+      parent.parent,
+    );
     const params = signature.getParameters();
     return context.checker.getTypeOfSymbol(params[paramIndex]);
   }
@@ -240,7 +244,7 @@ function hasPropertyInAllBranches(
         case SyntaxKind.GetAccessor:
           return getPropertyName(prop.name) === propertyName;
         case SyntaxKind.ShorthandPropertyAssignment:
-          return prop.name.text === propertyName;
+          return getPropertyName(prop.name) === propertyName;
         case SyntaxKind.SetAccessor: // Werdily, as the typelevel it's enough, but not at runtime: https://bsky.app/profile/arnaud-barre.bsky.social/post/3mfwxv3ufa22j
         case SyntaxKind.SpreadAssignment:
           return false;
@@ -275,7 +279,8 @@ const removeInitializer = (
 ): Suggestion["changes"][number] => ({
   start:
     node.kind === SyntaxKind.BindingElement
-      ? node.name.end
+      ? // name is typed as optional in the TS 7 AST, but is always set on binding elements
+        node.name!.end
       : (node.type ?? node.name).end,
   end: node.initializer!.end,
   newText: "",

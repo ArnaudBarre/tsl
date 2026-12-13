@@ -1,5 +1,5 @@
-import { isUnionType } from "ts-api-utils";
-import { type InterfaceType, SyntaxKind } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import type { InterfaceType } from "typescript/sync";
 import type { AST, Context } from "../../types.ts";
 import { defineRule } from "../_utils/index.ts";
 
@@ -129,13 +129,13 @@ function checkReturnExpression(
     data.currentMethod.hasReturnClassType = true;
     return;
   }
-  if (data.currentClass.type.thisType === type) {
+  if (data.currentClass.type.getThisType() === type) {
     data.currentMethod.hasReturnThis = true;
     return;
   }
   if (
-    isUnionType(type)
-    && type.types.some((typePart) => typePart === data.currentClass.type)
+    type.isUnionType()
+    && type.getTypes().some((typePart) => typePart === data.currentClass.type)
   ) {
     data.currentMethod.hasReturnClassType = true;
     return;

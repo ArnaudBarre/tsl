@@ -1,8 +1,14 @@
-import { isSymbolFlagSet } from "ts-api-utils";
-import ts, { type NodeArray, SyntaxKind, TypeFlags } from "typescript";
+import { type NodeArray, SyntaxKind } from "typescript/ast";
+import {
+  type Signature,
+  type Symbol,
+  SymbolFlags,
+  type Type,
+} from "typescript/sync";
 import type { AnyNode, TypeNode } from "../../ast.ts";
 import type { AST, Context } from "../../types.ts";
 import { defineRule } from "../_utils/index.ts";
+import { isSymbolFlagSet } from "../_utils/types.ts";
 
 export const messages = {
   unnecessaryTypeParameter:
@@ -79,10 +85,10 @@ function checkTSArgsAndParameters(
   const i = typeArguments.length - 1;
   const arg = typeArguments[i];
   const param = typeParameters.at(i);
-  if (!param?.default) return;
+  if (!param?.defaultType) return;
 
   const argType = context.checker.getTypeAtLocation(arg);
-  const defaultType = context.checker.getTypeAtLocation(param.default);
+  const defaultType = context.checker.getTypeAtLocation(param.defaultType);
 
   if (defaultType !== argType) {
     // For more complex types (like aliases to generic object types) - TS won't always create a
@@ -132,13 +138,16 @@ function getTypeParametersFromType(
   if (!symAtLocation) return;
 
   const sym = getAliasedSymbol(context, symAtLocation);
-  const declarations = sym.getDeclarations() as AnyNode[] | undefined;
-
-  if (!declarations) return;
+  const declarations = sym.declarations
+    .map((d) => d.resolve() as AnyNode | undefined)
+    .filter((d) => d !== undefined);
 
   const isInTypeContent =
     type.parent.kind === SyntaxKind.HeritageClause
-    || type.parent.kind === SyntaxKind.TypeReference;
+    // In TS 7, `implements Foo<T>` elements are TypeReference nodes (they were
+    // ExpressionWithTypeArguments in TS 6): keep treating them like `extends`
+    || (type.parent.kind === SyntaxKind.TypeReference
+      && type.parent.parent.kind !== SyntaxKind.HeritageClause);
 
   const isTypeContextDeclaration = (decl: AnyNode) =>
     decl.kind === SyntaxKind.TypeAliasDeclaration
@@ -164,8 +173,7 @@ function getTypeParametersFromType(
     if (decl.kind === SyntaxKind.VariableDeclaration) {
       const type = context.checker.getTypeOfSymbol(symAtLocation);
       const sig = type.getConstructSignatures();
-      typeParameters = sig.at(0)?.getDeclaration()
-        .typeParameters as typeof typeParameters;
+      typeParameters = getSignatureTypeParameters(sig.at(0));
     }
     if (typeParameters) break;
   }
@@ -182,48 +190,43 @@ function getTypeParametersFromCall(
     | AST.TaggedTemplateExpression,
 ): readonly AST.TypeParameterDeclaration[] | undefined {
   const sig = context.checker.getResolvedSignature(node);
-  const sigDecl = sig?.getDeclaration();
-  if (!sigDecl) {
-    return ts.isNewExpression(node)
+  if (!(sig as Signature | undefined)?.declaration) {
+    return node.kind === SyntaxKind.NewExpression
       ? getTypeParametersFromType(context, node.expression)
       : undefined;
   }
 
-  return sigDecl.typeParameters as AST.TypeParameterDeclaration[] | undefined;
+  return getSignatureTypeParameters(sig);
 }
 
-function getAliasedSymbol(context: Context, symbol: ts.Symbol): ts.Symbol {
-  return isSymbolFlagSet(symbol, ts.SymbolFlags.Alias)
+function getSignatureTypeParameters(
+  sig: Signature | undefined,
+): readonly AST.TypeParameterDeclaration[] | undefined {
+  // Signature declarations are SignatureDeclaration nodes, typed as Declaration in the TS 7 API
+  const decl = sig?.declaration?.resolve() as
+    | { typeParameters?: NodeArray<AST.TypeParameterDeclaration> }
+    | undefined;
+  return decl?.typeParameters;
+}
+
+function getAliasedSymbol(context: Context, symbol: Symbol): Symbol {
+  return isSymbolFlagSet(symbol, SymbolFlags.Alias)
     ? context.checker.getAliasedSymbol(symbol)
     : symbol;
 }
 
 function getTypeForComparison(
   context: Context,
-  type: ts.Type,
+  type: Type,
 ): {
-  type: ts.Type;
-  typeArguments: readonly ts.Type[];
+  type: Type;
+  typeArguments: readonly Type[];
 } {
-  if (isTypeReferenceType(type)) {
+  if (type.isTypeReference()) {
     return {
-      type: type.target,
+      type: type.getTarget(),
       typeArguments: context.checker.getTypeArguments(type),
     };
   }
   return { type, typeArguments: [] };
-}
-
-const ObjectFlagsType =
-  TypeFlags.Any
-  | TypeFlags.Undefined
-  | TypeFlags.Null
-  | TypeFlags.Never
-  | TypeFlags.Object
-  | TypeFlags.Union
-  | TypeFlags.Intersection;
-function isTypeReferenceType(type: ts.Type): type is ts.TypeReference {
-  if ((type.flags & ObjectFlagsType) === 0) return false;
-  const objectTypeFlags = (type as ts.ObjectType).objectFlags;
-  return (objectTypeFlags & ts.ObjectFlags.Reference) !== 0;
 }

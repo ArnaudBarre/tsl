@@ -1,9 +1,10 @@
-import { isSymbolFlagSet } from "ts-api-utils";
-import ts, { SyntaxKind } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import { SignatureKind, SymbolFlags } from "typescript/sync";
 import type { AnyNode } from "../../ast.ts";
 import type { AST, Context } from "../../types.ts";
 import { defineRule, isReferenceToGlobalFunction } from "../_utils/index.ts";
 import { isBuiltinSymbolLike } from "../_utils/isBuiltinSymbolLike.ts";
+import { isSymbolFlagSet } from "../_utils/types.ts";
 
 export const messages = {
   noImpliedEvalError: "Implied eval. Consider passing a function.",
@@ -61,18 +62,18 @@ function isFunctionType(context: Context, node: AnyNode): boolean {
 
   if (
     symbol
-    && isSymbolFlagSet(symbol, ts.SymbolFlags.Function | ts.SymbolFlags.Method)
+    && isSymbolFlagSet(symbol, SymbolFlags.Function | SymbolFlags.Method)
   ) {
     return true;
   }
 
-  if (isBuiltinSymbolLike(context.program, type, FUNCTION_CONSTRUCTOR)) {
+  if (isBuiltinSymbolLike(context, type, FUNCTION_CONSTRUCTOR)) {
     return true;
   }
 
   const signatures = context.checker.getSignaturesOfType(
     type,
-    ts.SignatureKind.Call,
+    SignatureKind.Call,
   );
 
   return signatures.length > 0;
@@ -119,7 +120,7 @@ function checkImpliedEval(
     const type = context.checker.getTypeAtLocation(node.expression);
     const symbol = type.getSymbol();
     if (symbol) {
-      if (isBuiltinSymbolLike(context.program, type, "FunctionConstructor")) {
+      if (isBuiltinSymbolLike(context, type, "FunctionConstructor")) {
         context.report({ node, message: messages.noFunctionConstructor });
         return;
       }

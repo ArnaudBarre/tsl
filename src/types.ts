@@ -1,16 +1,14 @@
+import type { Node } from "typescript/ast";
 import type {
+  Checker as TSChecker,
   CompilerOptions,
-  Node,
   Program,
-  Signature,
   SymbolFlags,
   TupleTypeReference,
   Type,
-  TypeChecker,
   TypeFlags,
   TypeReference,
-} from "typescript";
-import type ts from "typescript";
+} from "typescript/sync";
 import type * as AST from "./ast.ts";
 export type { AST };
 
@@ -48,12 +46,6 @@ export type Config = {
    * ```
    */
   ignore?: string[];
-  /**
-   * To differentiate tsl reports from TS errors, tsl diagnostics are reported by default as warnings.
-   * If you prefer having only red squiggles, you can set this option to `"error"`.
-   * @default "warning"
-   */
-  diagnosticCategory?: "warning" | "error";
   overrides?: {
     /**
      * List of path parts to override (using string.includes)
@@ -107,39 +99,10 @@ export type Rule<Data = undefined> = {
   ) => void;
 };
 
-export type Checker = Omit<
-  TypeChecker,
-  | "getContextualType"
-  | "getTypeFromTypeNode"
-  | "getResolvedSignature"
-  | "isArrayType"
-  | "isTupleType"
-> & {
-  /** Fix Expression _Brand check */
-  getContextualType(node: AST.Expression | ts.Expression): Type | undefined;
-  getTypeFromTypeNode(node: AST.TypeNode | ts.TypeNode): Type;
-  getResolvedSignature(
-    node:
-      | AST.CallExpression
-      | AST.NewExpression
-      | AST.TaggedTemplateExpression
-      | AST.Decorator
-      | AST.JsxSelfClosingElement
-      | AST.JsxOpeningElement
-      | ts.CallLikeExpression,
-  ): Signature | undefined;
+export type Checker = Omit<TSChecker, "isArrayType" | "isTupleType"> & {
   /** Improve narrowing, borrow from typescript-eslint */
   isArrayType(type: Type): type is TypeReference;
   isTupleType(type: Type): type is TupleTypeReference;
-  /**
-   * TS internal api
-   * Return the type of the given property in the given type, or undefined if no such property exists
-   */
-  getTypeOfPropertyOfType(type: Type, propertyName: string): Type | undefined;
-  /**
-   * TS internal api
-   */
-  getContextualTypeForArgumentAtIndex(node: Node, argIndex: number): Type;
 };
 
 type Change =
@@ -168,10 +131,6 @@ export type Context<Data = unknown> = {
    * ```
    */
   checker: Checker;
-  /**
-   * @deprecated, use checker
-   */
-  rawChecker: TypeChecker;
   compilerOptions: CompilerOptions;
   utils: {
     /**
@@ -206,7 +165,7 @@ export type Context<Data = unknown> = {
      * }
      * ```
      */
-    unionConstituents: (type: Type) => Type[];
+    unionConstituents: (type: Type) => readonly Type[];
     /**
      * Get the intersection type parts of the given type.
      * If the given type is not a intersection type, an array contain only that type will be returned.
@@ -219,7 +178,7 @@ export type Context<Data = unknown> = {
      * }
      * ```
      */
-    intersectionConstituents: (type: Type) => Type[];
+    intersectionConstituents: (type: Type) => readonly Type[];
   };
   /**
    * Report a diagnostic

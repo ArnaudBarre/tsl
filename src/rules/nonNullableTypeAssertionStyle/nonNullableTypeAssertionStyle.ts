@@ -1,4 +1,5 @@
-import { SyntaxKind, TypeFlags } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import { TypeFlags } from "typescript/sync";
 import type { AST, Context } from "../../types.ts";
 import { defineRule, isConstAssertion } from "../_utils/index.ts";
 

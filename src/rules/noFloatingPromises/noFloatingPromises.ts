@@ -1,4 +1,5 @@
-import ts, { SyntaxKind } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import type * as ts from "typescript/ast";
 import type { AST, Context, Suggestion } from "../../types.ts";
 import {
   addAwait,

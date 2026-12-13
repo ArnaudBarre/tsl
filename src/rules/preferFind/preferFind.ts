@@ -1,7 +1,11 @@
-import { isIntrinsicNullType, isIntrinsicUndefinedType } from "ts-api-utils";
-import { SyntaxKind, type Type } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import type { Type } from "typescript/sync";
 import type { AST, Context } from "../../types.ts";
 import { defineRule } from "../_utils/index.ts";
+import {
+  isIntrinsicNullType,
+  isIntrinsicUndefinedType,
+} from "../_utils/types.ts";
 
 export const messages = {
   preferFind: "Prefer .find(...) instead of .filter(...)[0].",
@@ -41,7 +45,7 @@ export const preferFind = defineRule(() => ({
 
 function checkAccess(
   node: AST.Expression,
-  leftHandSide: AST.LeftHandSideExpression,
+  leftHandSide: AST.Expression,
   argument: AST.Expression,
   argumentFullStart: number,
   context: Context,

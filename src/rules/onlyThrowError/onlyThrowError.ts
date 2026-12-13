@@ -1,8 +1,9 @@
-import { isIntrinsicAnyType, isIntrinsicUnknownType } from "ts-api-utils";
-import { SyntaxKind, TypeFlags } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import { TypeFlags } from "typescript/sync";
 import type { AST } from "../../types.ts";
 import { defineRule } from "../_utils/index.ts";
 import { isBuiltinSymbolLike } from "../_utils/isBuiltinSymbolLike.ts";
+import { isIntrinsicAnyType, isIntrinsicUnknownType } from "../_utils/types.ts";
 
 export const messages = {
   object: "Expected an error object to be thrown.",
@@ -47,8 +48,8 @@ export const onlyThrowError = defineRule((_options?: OnlyThrowErrorOptions) => {
         if (options.allowRethrowing && node.kind === SyntaxKind.Identifier) {
           const declaration = context.checker
             .getSymbolAtLocation(node)
-            ?.getDeclarations()
-            ?.at(0) as AST.AnyNode | undefined;
+            ?.declarations.at(0)
+            ?.resolve() as AST.AnyNode | undefined;
           const parent = declaration?.parent;
           if (parent?.kind === SyntaxKind.CatchClause) return;
           if (
@@ -102,7 +103,7 @@ export const onlyThrowError = defineRule((_options?: OnlyThrowErrorOptions) => {
           return;
         }
 
-        if (isBuiltinSymbolLike(context.program, type, "Error")) {
+        if (isBuiltinSymbolLike(context, type, "Error")) {
           return;
         }
 

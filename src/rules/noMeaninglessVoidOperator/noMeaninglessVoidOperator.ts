@@ -1,4 +1,4 @@
-import { TypeFlags } from "typescript";
+import { TypeFlags } from "typescript/sync";
 import { defineRule } from "../_utils/index.ts";
 
 export const messages = {

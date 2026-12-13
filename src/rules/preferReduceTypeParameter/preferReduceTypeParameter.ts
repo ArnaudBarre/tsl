@@ -1,4 +1,5 @@
-import ts, { SyntaxKind } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import type { Type } from "typescript/sync";
 import type { Context, Suggestion } from "../../types.ts";
 import { defineRule } from "../_utils/index.ts";
 
@@ -78,7 +79,7 @@ export const preferReduceTypeParameter = defineRule(() => ({
   },
 }));
 
-function isArrayType(context: Context, type: ts.Type): boolean {
+function isArrayType(context: Context, type: Type): boolean {
   return context.utils
     .unionConstituents(type)
     .every((unionPart) =>

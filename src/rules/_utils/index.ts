@@ -1,6 +1,19 @@
-import ts, { type NodeArray, SyntaxKind, TypeFlags } from "typescript";
+import {
+  type AssignmentOperator,
+  type BinaryOperator,
+  isTypeParameterDeclaration,
+  type Node,
+  type NodeArray,
+  SyntaxKind,
+} from "typescript/ast";
+import {
+  type LiteralType,
+  type SymbolFlags,
+  type Type,
+  TypeFlags,
+} from "typescript/sync";
 import type { AnyNode, BinaryOperatorToken, ModifierLike } from "../../ast.ts";
-import type { AST, Context, Rule, Suggestion } from "../../types.ts";
+import type { AST, Checker, Context, Rule, Suggestion } from "../../types.ts";
 import {
   getOperatorPrecedence,
   OperatorPrecedence,
@@ -55,10 +68,7 @@ export const isFunction = (
   | AST.FunctionExpression => functionTypes.includes(node.kind);
 
 // Map to check exhaustiveness
-const assignmentOperatorsMap: Record<
-  ts.AssignmentOperator,
-  ts.AssignmentOperator
-> = {
+const assignmentOperatorsMap: Record<AssignmentOperator, AssignmentOperator> = {
   [SyntaxKind.EqualsToken]: SyntaxKind.EqualsToken,
   [SyntaxKind.PlusEqualsToken]: SyntaxKind.PlusEqualsToken,
   [SyntaxKind.MinusEqualsToken]: SyntaxKind.MinusEqualsToken,
@@ -84,7 +94,7 @@ const assignmentOperatorsMap: Record<
 };
 const assignmentOperators = Object.values(
   assignmentOperatorsMap,
-) as ts.BinaryOperator[];
+) as BinaryOperator[];
 export const isAssignmentExpression = (token: BinaryOperatorToken) =>
   assignmentOperators.includes(token.kind);
 
@@ -162,10 +172,7 @@ export const hasModifier = (
  * @param typeChecker The context sensitive TypeScript TypeChecker.
  * @param type The type to get the name of.
  */
-export function getTypeName(
-  typeChecker: ts.TypeChecker,
-  type: ts.Type,
-): string {
+export function getTypeName(typeChecker: Checker, type: Type): string {
   // It handles `string` and string literal types as string.
   if ((type.flags & TypeFlags.StringLike) !== 0) {
     return "string";
@@ -178,12 +185,10 @@ export function getTypeName(
     // `type.getConstraint()` method doesn't return the constraint type of
     // the type parameter for some reason. So this gets the constraint type
     // via AST.
-    const symbol = type.getSymbol();
-    const decls = symbol?.getDeclarations();
-    const typeParamDecl = decls?.[0];
+    const typeParamDecl = type.getSymbol()?.declarations.at(0)?.resolve();
     if (
       typeParamDecl != null
-      && ts.isTypeParameterDeclaration(typeParamDecl)
+      && isTypeParameterDeclaration(typeParamDecl)
       && typeParamDecl.constraint != null
     ) {
       return getTypeName(
@@ -198,8 +203,9 @@ export function getTypeName(
   // - `"a" | "b"` is string.
   // - `string | string[]` is not string.
   if (
-    type.isUnion()
-    && type.types
+    type.isUnionType()
+    && type
+      .getTypes()
       .map((value) => getTypeName(typeChecker, value))
       .every((t) => t === "string")
   ) {
@@ -209,8 +215,9 @@ export function getTypeName(
   // If the type is an intersection and a type in the intersection is string
   // like, return `string`. For example: `string & {__htmlEscaped: void}`
   if (
-    type.isIntersection()
-    && type.types
+    type.isIntersectionType()
+    && type
+      .getTypes()
       .map((value) => getTypeName(typeChecker, value))
       .some((t) => t === "string")
   ) {
@@ -236,7 +243,7 @@ export function isConstAssertion(node: AST.TypeNode): boolean {
 export function getContextualType(
   context: Context,
   node: AST.Expression,
-): ts.Type | undefined {
+): Type | undefined {
   const parent = node.parent;
 
   if (
@@ -264,15 +271,13 @@ export function getContextualType(
     return context.checker.getContextualType(node);
   } else if (
     parent.kind === SyntaxKind.BinaryExpression
-    && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    && parent.operatorToken.kind === SyntaxKind.EqualsToken
     && parent.right === node
   ) {
     // is RHS of assignment
     return context.checker.getTypeAtLocation(parent.left);
   } else if (
-    ![ts.SyntaxKind.TemplateSpan, ts.SyntaxKind.JsxExpression].includes(
-      parent.kind,
-    )
+    ![SyntaxKind.TemplateSpan, SyntaxKind.JsxExpression].includes(parent.kind)
   ) {
     // parent is not something we know we can get the contextual type of
     return;
@@ -292,13 +297,9 @@ export function isReferenceToGlobalFunction(
   if (!symbol) return true;
 
   // If there are no declarations, it's likely global
-  if (!symbol.declarations || symbol.declarations.length === 0) {
-    return true;
-  }
+  if (symbol.declarations.length === 0) return true;
 
-  return symbol.declarations.some(
-    (decl) => decl.getSourceFile().isDeclarationFile,
-  );
+  return symbol.declarations.some((decl) => isDeclarationFile(decl.path));
 }
 
 export function isHigherPrecedenceThanUnary(node: AST.AnyNode): boolean {
@@ -320,73 +321,52 @@ export function addAwait(node: AST.AnyNode): Suggestion["changes"] {
   return changes;
 }
 
+export const isDeclarationFile = (path: string) =>
+  /\.d\.([cm]?ts|[^./]+\.ts)$/.test(path);
+
+const identifierRE = /^[\p{ID_Start}$_][\p{ID_Continue}$\u200C\u200D]*$/u;
 /*** Indicates whether identifiers require the use of quotation marks when accessing property definitions and dot notation. */
-export function requiresQuoting(
-  name: string,
-  target: ts.ScriptTarget | undefined,
-): boolean {
-  if (name.length === 0) return true;
+export const requiresQuoting = (name: string): boolean =>
+  !identifierRE.test(name);
 
-  if (!ts.isIdentifierStart(name.charCodeAt(0), target)) return true;
-
-  for (let i = 1; i < name.length; i += 1) {
-    if (!ts.isIdentifierPart(name.charCodeAt(i), target)) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-export function typeHasFlag(type: ts.Type, flag: TypeFlags): boolean {
+export function typeHasFlag(type: Type, flag: TypeFlags): boolean {
   return (type.flags & flag) !== 0;
 }
-export function typeOrUnionHasFlag(type: ts.Type, flag: TypeFlags): boolean {
-  if (!type.isUnion()) return (type.flags & flag) !== 0;
-  // @ts-expect-error Since typescript 5.0, this is invalid, but uses 0 as the default value of TypeFlags.
-  let flags: TypeFlags = 0;
-  for (const t of type.types) flags |= t.flags;
+export function typeOrUnionHasFlag(type: Type, flag: TypeFlags): boolean {
+  if (!type.isUnionType()) return (type.flags & flag) !== 0;
+  let flags: TypeFlags = TypeFlags.None;
+  for (const t of type.getTypes()) flags |= t.flags;
   return (flags & flag) !== 0;
 }
-export function typeHasSymbolFlag(
-  type: ts.Type,
-  flag: ts.SymbolFlags,
-): boolean {
+export function typeHasSymbolFlag(type: Type, flag: SymbolFlags): boolean {
   const symbol = type.getSymbol();
   if (!symbol) return false;
   return (symbol.flags & flag) !== 0;
 }
 
 export function isTypeRecurser(
-  type: ts.Type,
-  predicate: (t: ts.Type) => boolean,
+  type: Type,
+  predicate: (t: Type) => boolean,
 ): boolean {
-  if (type.isUnionOrIntersection()) {
-    return type.types.some((t) => isTypeRecurser(t, predicate));
+  if (type.isUnionType() || type.isIntersectionType()) {
+    return type.getTypes().some((t) => isTypeRecurser(t, predicate));
   }
 
   return predicate(type);
 }
 
 export const getValueOfLiteralType = (
-  type: ts.LiteralType,
-): bigint | number | string => {
-  if (typeof type.value === "object") {
-    return BigInt((type.value.negative ? "-" : "") + type.value.base10Value);
-  }
-  return type.value;
-};
+  type: LiteralType,
+): bigint | number | string | boolean => type.value;
 
 export function isPromiseLike(
   context: Context,
-  node: ts.Node,
-  type?: ts.Type,
+  node: Node,
+  type?: Type,
 ): boolean {
   type ??= context.checker.getTypeAtLocation(node);
 
   return context.utils
     .unionConstituents(context.checker.getApparentType(type))
-    .some((typePart) =>
-      isBuiltinSymbolLike(context.program, typePart, "Promise"),
-    );
+    .some((typePart) => isBuiltinSymbolLike(context, typePart, "Promise"));
 }

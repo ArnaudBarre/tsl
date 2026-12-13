@@ -1,10 +1,9 @@
-import ts from "typescript";
+import type { Program } from "typescript/sync";
 import type { AnyNode, SourceFile, Visitor } from "./ast.ts";
-import { getContextUtils } from "./getContextUtils.ts";
+import { getChecker, getContextUtils } from "./getContextUtils.ts";
 import type {
   AggregateContext,
   AST,
-  Checker,
   Config,
   Context,
   ReportDescriptor,
@@ -28,14 +27,16 @@ const matchPattern = (pattern: string, fileName: string) =>
 
 const run = <T>(cb: () => T) => cb();
 
-export const initRules = async (
-  getProgram: () => ts.Program,
+export const initRules = (
+  program: Program,
   config: Config,
   showTiming: boolean,
   /** Project-wide rules are only supported in the CLI */
   projectWideRules: boolean,
 ) => {
-  const contextUtils = getContextUtils(getProgram);
+  const contextUtils = getContextUtils(program);
+  const checker = getChecker(program);
+  const compilerOptions = program.getCompilerOptions();
   const rulesTimingMap: Record<string, number> = {};
   const filesTimingMap: Record<string, number> = {};
   const overrides = config.overrides ?? [];
@@ -106,18 +107,9 @@ export const initRules = async (
         rule,
         context: {
           sourceFile: undefined as unknown as SourceFile,
-          get program() {
-            return getProgram();
-          },
-          get checker() {
-            return getProgram().getTypeChecker() as unknown as Checker;
-          },
-          get rawChecker() {
-            return getProgram().getTypeChecker();
-          },
-          get compilerOptions() {
-            return getProgram().getCompilerOptions();
-          },
+          program,
+          checker,
+          compilerOptions,
           utils: contextUtils,
           report: undefined as unknown as Context["report"],
           data: undefined,
@@ -159,8 +151,7 @@ export const initRules = async (
 
     const visit = (node: AST.AnyNode) => {
       entryMap[node.kind]?.(node);
-      // @ts-expect-error
-      node.forEachChild(visit);
+      node.forEachChild(visit as (node: unknown) => void);
       exitMap[node.kind]?.(node);
     };
 
@@ -179,15 +170,9 @@ export const initRules = async (
     IgnoreComment[] | "fileIgnored" | undefined
   > = {};
   const aggregateContext: AggregateContext = {
-    get checker() {
-      return getProgram().getTypeChecker() as unknown as Checker;
-    },
-    get compilerOptions() {
-      return getProgram().getCompilerOptions();
-    },
-    get program() {
-      return getProgram();
-    },
+    checker,
+    compilerOptions,
+    program,
     utils: contextUtils,
     report: undefined as unknown as AggregateContext["report"],
   };
@@ -259,8 +244,8 @@ export const initRules = async (
       }
     },
     aggregate: () => {
-      const map = new Map<ts.SourceFile, Report[]>();
-      const addReport = (sourceFile: ts.SourceFile, report: Report) => {
+      const map = new Map<SourceFile, Report[]>();
+      const addReport = (sourceFile: SourceFile, report: Report) => {
         let reports = map.get(sourceFile);
         if (!reports) {
           reports = [];
@@ -285,7 +270,7 @@ export const initRules = async (
             ignoreComment.used = true;
             return;
           }
-          addReport(props.sourceFile as unknown as ts.SourceFile, {
+          addReport(props.sourceFile, {
             type: "rule",
             rule,
             ...props,
@@ -295,7 +280,7 @@ export const initRules = async (
       }
       return map;
     },
-    getUnusedIgnoreComments: (sourceFile: ts.SourceFile) => {
+    getUnusedIgnoreComments: (sourceFile: SourceFile) => {
       const reports: Report[] = [];
       const comments = ignoreCommentsMap[sourceFile.fileName];
       if (comments === undefined || comments === "fileIgnored") return reports;
@@ -359,7 +344,11 @@ type IgnoreComment = {
 };
 const inlineCommentRE = /\/\/ tsl-ignore([^\n]*)/g;
 const blockCommentRE = /\/\* tsl-ignore([^\n]*)\*\//g;
-const getIgnoreComments = (sourceFile: SourceFile) => {
+export const getIgnoreComments = (sourceFile: {
+  getLineStarts(): readonly number[];
+  getFullText(): string;
+  getStart(): number;
+}) => {
   const ignoreComments: IgnoreComment[] = [];
   const lineStarts = sourceFile.getLineStarts();
   const text = sourceFile.getFullText();

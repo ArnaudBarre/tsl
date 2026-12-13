@@ -1,16 +1,60 @@
 import { relative } from "node:path";
-import ts, {
-  flattenDiagnosticMessageText,
-  getLineAndCharacterOfPosition,
-  getPositionOfLineAndCharacter,
-  type SourceFile,
-} from "typescript";
+
+/**
+ * Structural so that the diagnostics of the TS API and tsl reports can be
+ * formatted together.
+ */
+export type DiagnosticFile = {
+  fileName: string;
+  text: string;
+  getLineAndCharacterOfPosition(pos: number): {
+    line: number;
+    character: number;
+  };
+  getPositionOfLineAndCharacter(line: number, character: number): number;
+};
+
+export type DiagnosticMessageChain = {
+  messageText: string;
+  next?: DiagnosticMessageChain[];
+};
 
 export type TSLDiagnostic = {
   name: string;
   message: string;
-  relatedInformation?: ts.DiagnosticRelatedInformation[];
-} & ({ file: SourceFile; start: number; length: number } | { file: undefined });
+  relatedInformation?: {
+    file: DiagnosticFile | undefined;
+    start: number | undefined;
+    length: number | undefined;
+    messageText: string | DiagnosticMessageChain;
+  }[];
+} & (
+  | { file: DiagnosticFile; start: number; length: number }
+  | { file: undefined }
+);
+
+// Same output as ts.flattenDiagnosticMessageText
+export function flattenDiagnosticMessageText(
+  diag: string | DiagnosticMessageChain | undefined,
+  newLine: string,
+  indent = 0,
+): string {
+  if (typeof diag === "string") return diag;
+  if (diag === undefined) return "";
+  let result = "";
+  if (indent) {
+    result += newLine;
+    for (let i = 0; i < indent; i++) result += "  ";
+  }
+  result += diag.messageText;
+  indent++;
+  if (diag.next) {
+    for (const kid of diag.next) {
+      result += flattenDiagnosticMessageText(kid, newLine, indent);
+    }
+  }
+  return result;
+}
 
 // Adapted from: https://github.com/microsoft/TypeScript/blob/78c16795cdee70b9d9f0f248b6dbb6ba50994a59/src/compiler/program.ts#L680-L811
 
@@ -64,7 +108,7 @@ export function formatDiagnostics(diagnostics: TSLDiagnostic[]) {
 function displaySummary(diagnostics: TSLDiagnostic[]) {
   let output = "";
   const filesMap = new Map<
-    ts.SourceFile,
+    DiagnosticFile,
     { count: number; firstLine: number }
   >();
   for (const d of diagnostics) {
@@ -115,18 +159,17 @@ const COLOR = {
 };
 
 function formatCodeSpan(
-  file: SourceFile,
+  file: DiagnosticFile,
   start: number,
   length: number,
   indent: string,
   squiggleColor: string,
 ) {
   const { line: firstLine, character: firstLineChar } =
-    getLineAndCharacterOfPosition(file, start);
+    file.getLineAndCharacterOfPosition(start);
   const { line: lastLine, character: lastLineChar } =
-    getLineAndCharacterOfPosition(file, start + length);
-  const lastLineInFile = getLineAndCharacterOfPosition(
-    file,
+    file.getLineAndCharacterOfPosition(start + length);
+  const lastLineInFile = file.getLineAndCharacterOfPosition(
     file.text.length,
   ).line;
   const hasMoreThanFiveLines = lastLine - firstLine >= 4;
@@ -145,10 +188,10 @@ function formatCodeSpan(
         + "\n";
       i = lastLine - 1;
     }
-    const lineStart = getPositionOfLineAndCharacter(file, i, 0);
+    const lineStart = file.getPositionOfLineAndCharacter(i, 0);
     const lineEnd =
       i < lastLineInFile
-        ? getPositionOfLineAndCharacter(file, i + 1, 0)
+        ? file.getPositionOfLineAndCharacter(i + 1, 0)
         : file.text.length;
     let lineContent = file.text.slice(lineStart, lineEnd);
     lineContent = lineContent.trimEnd();
@@ -179,8 +222,8 @@ function formatCodeSpan(
   return context;
 }
 
-function formatLocation(file: SourceFile, start: number): string {
-  const { line, character } = getLineAndCharacterOfPosition(file, start);
+function formatLocation(file: DiagnosticFile, start: number): string {
+  const { line, character } = file.getLineAndCharacterOfPosition(start);
   const relativeFileName = displayFilename(file.fileName);
   let output = "";
   output += color(relativeFileName, COLOR.Cyan);

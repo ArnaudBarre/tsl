@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/prefer-literal-enum-member -- the enums come from TS so to make merging upstream easier we purposely avoid adding literal values. */
-import { SyntaxKind } from "typescript";
+import { SyntaxKind } from "typescript/ast";
 import type { AST } from "../../types.ts";
 
 export const OperatorPrecedence = {
@@ -291,10 +291,6 @@ export function getOperatorPrecedence(
   hasArguments?: boolean,
 ): number {
   switch (nodeKind) {
-    // A list of comma-separated expressions. This node is only created by transformations.
-    case SyntaxKind.CommaListExpression:
-      return OperatorPrecedence.Comma;
-
     case SyntaxKind.SpreadElement:
       return OperatorPrecedence.Spread;
 

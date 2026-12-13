@@ -1,4 +1,4 @@
-import { SyntaxKind } from "typescript";
+import { SyntaxKind } from "typescript/ast";
 import type { AST, Context } from "../../types.ts";
 import { addAwait, defineRule, hasModifier } from "../_utils/index.ts";
 import { needsToBeAwaited } from "../_utils/needsToBeAwaited.ts";

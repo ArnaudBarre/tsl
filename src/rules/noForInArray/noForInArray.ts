@@ -1,4 +1,4 @@
-import ts, { TypeFlags } from "typescript";
+import { type Type, TypeFlags } from "typescript/sync";
 import type { Context } from "../../types.ts";
 import { defineRule, isTypeRecurser } from "../_utils/index.ts";
 
@@ -29,11 +29,9 @@ export const noForInArray = defineRule(() => ({
   },
 }));
 
-function hasArrayishLength(context: Context, type: ts.Type): boolean {
+function hasArrayishLength(context: Context, type: Type): boolean {
   const lengthProperty = type.getProperty("length");
-
   if (lengthProperty == null) return false;
-
   return context.utils.typeHasFlag(
     context.checker.getTypeOfSymbol(lengthProperty),
     TypeFlags.NumberLike,

@@ -1,4 +1,5 @@
-import ts, { SyntaxKind } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import { TypePredicateKind } from "typescript/sync";
 import type { AST, Context } from "../../types.ts";
 
 /**
@@ -27,10 +28,6 @@ export function findTruthinessAssertedArgument(
 
   const signature = context.checker.getResolvedSignature(node);
 
-  if (signature == null) {
-    return undefined;
-  }
-
   const firstTypePredicateResult =
     context.checker.getTypePredicateOfSignature(signature);
 
@@ -39,7 +36,7 @@ export function findTruthinessAssertedArgument(
   }
 
   const { kind, parameterIndex, type } = firstTypePredicateResult;
-  if (!(kind === ts.TypePredicateKind.AssertsIdentifier && type == null)) {
+  if (!(kind === TypePredicateKind.AssertsIdentifier && type == null)) {
     return undefined;
   }
 

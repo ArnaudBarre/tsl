@@ -1,409 +1,417 @@
+/**
+ * Generates src/ast.ts and src/visitorEntries.ts from the AST declarations of
+ * the TypeScript package (node_modules/typescript/dist/ast/*.d.ts).
+ *
+ * TS 7 declares broad categories as base interfaces (`Expression = ExpressionBase`).
+ * The generated types turn every base interface into the union of the nodes that
+ * extend it, and give every node a `parent` typed as the union of the nodes that
+ * can contain it, so that narrowing on `node.kind` and `node.parent.kind` works.
+ *
+ * Run with node: `node scripts/codegen.ts [--check]`
+ */
 import assert from "node:assert";
 import { readFileSync, writeFileSync } from "node:fs";
 import { format } from "oxfmt";
-import ts from "typescript";
+import {
+  type InterfaceDeclaration,
+  isArrayTypeNode,
+  isIdentifier,
+  isInterfaceDeclaration,
+  isMethodSignatureDeclaration,
+  isParenthesizedTypeNode,
+  isPropertySignatureDeclaration,
+  isQualifiedName,
+  isTypeAliasDeclaration,
+  isTypeOperatorNode,
+  isTypeReferenceNode,
+  isUnionTypeNode,
+  type PropertySignatureDeclaration,
+  type TypeAliasDeclaration,
+  type TypeElement,
+  type TypeNode,
+  type TypeReferenceNode,
+} from "typescript/ast";
+import { API } from "typescript/sync";
 
-const path = "node_modules/typescript/lib/typescript.d.ts";
-const program = ts.createProgram([path], {});
-program.emit();
-const typeChecker = program.getTypeChecker();
-const printer = ts.createPrinter();
-const sourceFile = program.getSourceFile(path)!;
-const body = (sourceFile.statements[0] as ts.ModuleDeclaration)
-  .body as ts.ModuleBlock;
-const interfaces = body.statements.filter(ts.isInterfaceDeclaration);
-const types = body.statements.filter(ts.isTypeAliasDeclaration);
-
-const baseNodeProps = typeChecker
-  .getTypeAtLocation(interfaces.find((i) => i.name.text === "Node")!)
-  .getApparentProperties();
-const baseKind = baseNodeProps.find((p) => p.name === "kind")!;
-const baseProps = baseNodeProps.filter(
-  (p) => p.name !== "kind" && p.name !== "parent",
-);
-
-const keywordTypeInterface = interfaces.find(
-  (i) => i.name.text === "KeywordTypeNode",
-);
-assert(
-  keywordTypeInterface
-    && keywordTypeInterface.typeParameters?.length === 1
-    && keywordTypeInterface.typeParameters[0].default
-    && ts.isTypeReferenceNode(keywordTypeInterface.typeParameters[0].default)
-    && ts.isIdentifier(keywordTypeInterface.typeParameters[0].default.typeName),
-  "Unexpected params for KeywordTypeNode",
-);
-const keywordTypeName =
-  keywordTypeInterface.typeParameters[0].default.typeName.text;
-const keywordType = types.find((t) => t.name.text === keywordTypeName);
-assert(keywordType && ts.isUnionTypeNode(keywordType.type));
-const typeKeywordNames = keywordType.type.types.map((t) => {
-  assert(
-    ts.isTypeReferenceNode(t)
-      && ts.isQualifiedName(t.typeName)
-      && ts.isIdentifier(t.typeName.left)
-      && t.typeName.left.text === "SyntaxKind",
+const api = new API({ cwd: process.cwd() });
+const interfaces = new Map<string, InterfaceDeclaration>();
+const aliases = new Map<string, TypeAliasDeclaration>();
+for (const file of ["ast.generated.d.ts", "ast.d.ts"]) {
+  const path = `node_modules/typescript/dist/ast/${file}`;
+  const { sourceFile } = api.createSourceFile(
+    path,
+    readFileSync(path, "utf-8"),
   );
-  return t.typeName.right.text;
-});
+  for (const s of sourceFile.statements) {
+    if (isInterfaceDeclaration(s)) {
+      assert(!interfaces.has(s.name.text), `Duplicate ${s.name.text}`);
+      interfaces.set(s.name.text, s);
+    } else if (isTypeAliasDeclaration(s)) {
+      aliases.set(s.name.text, s);
+    }
+  }
+}
 
-const importedTypes = [
-  "__String",
-  "AmdDependency",
-  "FileReference",
-  "LanguageVariant",
-  "LineAndCharacter",
-  "Node",
-  "NodeArray",
-  "ResolutionMode",
-  "ScriptTarget",
-  "SyntaxKind",
-  "TextChangeRange",
-  "Type",
-];
-const outputParts: (
-  | string
-  | { name: string; kind: string; members?: ts.TypeElement[] }
-)[] = [
-  "/* Generated */",
-  "/\* tsl-ignore core/noRedundantTypeConstituents */",
-  `import type { ${importedTypes.join(", ")} } from "typescript";`,
-  'import type { Context } from "./types.ts";',
-  "",
-];
+/* Helpers on declarations */
 
-const visitedTypes = new Set<string>(importedTypes);
+const heritageOf = (i: InterfaceDeclaration) =>
+  (i.heritageClauses ?? []).flatMap((h) =>
+    h.types.map((t) => t.getText().replace(/<.*/s, "")),
+  );
+
+const memberNameOf = (m: TypeElement) =>
+  isPropertySignatureDeclaration(m) || isMethodSignatureDeclaration(m)
+    ? m.name.getText()
+    : undefined;
+
+/** Own + inherited members, without the base Node API */
+const membersOf = (
+  name: string,
+  acc = new Map<string, TypeElement>(),
+): Map<string, TypeElement> => {
+  const i = interfaces.get(name);
+  if (!i || name === "Node") return acc;
+  for (const m of i.members) {
+    const memberName = memberNameOf(m);
+    if (memberName === undefined || acc.has(memberName)) continue;
+    acc.set(memberName, m);
+  }
+  for (const parent of heritageOf(i)) membersOf(parent, acc);
+  return acc;
+};
+
+const skippedMembers = new Set(["kind", "parent", "flags", "jsDoc"]);
+
+/** `kind` type text of an interface, undefined for base interfaces */
+const kindOf = (name: string): string | undefined => {
+  const kind = membersOf(name).get("kind");
+  if (!kind) return undefined;
+  assert(isPropertySignatureDeclaration(kind) && kind.type, `kind of ${name}`);
+  return kind.type.getText();
+};
+
+/** Expand a pure SyntaxKind union alias (like KeywordTypeSyntaxKind) */
+const expandKinds = (text: string): string[] => {
+  if (text.startsWith("SyntaxKind.")) return [text];
+  const alias = aliases.get(text);
+  assert(alias, `Unknown kind alias ${text}`);
+  const types = isUnionTypeNode(alias.type) ? alias.type.types : [alias.type];
+  return types.flatMap((t) => expandKinds(t.getText()));
+};
+
+/** Aliases like `NullLiteral = KeywordExpression<SyntaxKind.NullKeyword>` */
+const instanceAliases = new Map<string, string>(); // "G<SyntaxKind.K>" -> alias
+for (const [name, alias] of aliases) {
+  if (
+    isTypeReferenceNode(alias.type)
+    && alias.type.typeArguments !== undefined
+  ) {
+    instanceAliases.set(alias.type.getText(), name);
+  }
+}
+
+/* Walk */
+
+type NodePart = { type: "node"; name: string; kind: string };
+type UnionPart = { type: "union"; name: string; values: string[] };
+const outputParts: (NodePart | UnionPart)[] = [];
+const visited = new Set<string>();
+/** [container, contained]: contained can be a direct child of container */
 const allLinks: [string, string][] = [];
-const nodes: string[] = [];
-const enums: { name: string; values: string[] }[] = [];
+const nodes = new Set<string>();
+const unions: UnionPart[] = [];
+const nodeMembers = new Map<string, string[]>();
 
-const visitType = (name: string): void => {
-  if (name.startsWith("SyntaxKind.")) return;
-  if (visitedTypes.has(name)) return;
-  visitedTypes.add(name);
+const addUnion = (name: string, values: string[]) => {
+  const part: UnionPart = { type: "union", name, values };
+  outputParts.push(part);
+  unions.push(part);
+  for (const value of values) {
+    allLinks.push([name, value]);
+    visitType(value);
+  }
+};
 
-  if (typeKeywordNames.includes(name)) {
-    outputParts.push({ name, kind: `SyntaxKind.${name}`, members: [] });
-    nodes.push(name);
+/** Name of the node for an instance of a generic node interface */
+const instanceName = (generic: string, kind: string) =>
+  instanceAliases.get(`${generic}<${kind}>`) ?? kind.replace("SyntaxKind.", "");
+
+const addNode = (name: string, kind: string, generic?: string) => {
+  outputParts.push({ type: "node", name, kind });
+  nodes.add(name);
+  const members: string[] = [];
+  for (const [memberName, m] of membersOf(generic ?? name)) {
+    // Brands (_expressionBrand) are kept so that nodes are assignable to typescript/ast types
+    if (skippedMembers.has(memberName)) continue;
+    members.push(m.getText());
+    if (isPropertySignatureDeclaration(m)) {
+      assert(m.type, `${name}.${memberName} has no type`);
+      for (const ref of getTypeRefs(m)) {
+        allLinks.push([name, ref]);
+        visitType(ref);
+      }
+    } else {
+      assert(isMethodSignatureDeclaration(m), `${name}.${memberName}`);
+    }
+  }
+  nodeMembers.set(name, members);
+};
+
+/** Names of the AST types referenced by a property, through NodeArray, unions, arrays */
+const getTypeRefs = (m: PropertySignatureDeclaration): string[] => {
+  const refs: string[] = [];
+  const handleRef = (ref: TypeReferenceNode) => {
+    if (isQualifiedName(ref.typeName)) return; // SyntaxKind.X
+    const name = ref.typeName.text;
+    if (name === "NodeArray") {
+      assert(ref.typeArguments?.length === 1);
+      handleType(ref.typeArguments[0]);
+    } else if (isAstType(name)) {
+      refs.push(name);
+    }
+  };
+  const handleType = (typeNode: TypeNode) => {
+    if (isTypeReferenceNode(typeNode)) handleRef(typeNode);
+    else if (isUnionTypeNode(typeNode)) typeNode.types.forEach(handleType);
+    else if (isParenthesizedTypeNode(typeNode)) handleType(typeNode.type);
+    else if (isTypeOperatorNode(typeNode)) handleType(typeNode.type);
+    else if (isArrayTypeNode(typeNode)) handleType(typeNode.elementType);
+  };
+  handleType(m.type!);
+  return refs;
+};
+
+/** Whether a declared type name resolves (at least partly) to AST nodes */
+const astTypeCache = new Map<string, boolean>();
+const isAstType = (name: string): boolean => {
+  if (name === "Node" || name === "NodeArray") return false;
+  if (genericInstances.has(name)) return true;
+  const cached = astTypeCache.get(name);
+  if (cached !== undefined) return cached;
+  astTypeCache.set(name, false); // cycles
+  let result = false;
+  if (interfaces.has(name)) {
+    result = kindOf(name) !== undefined || subtypesOf(name).length > 0;
+  } else {
+    const alias = aliases.get(name);
+    if (alias) {
+      const types = isUnionTypeNode(alias.type)
+        ? alias.type.types
+        : [alias.type];
+      result = types.some(
+        (t) =>
+          isTypeReferenceNode(t)
+          && isIdentifier(t.typeName)
+          && (isAstType(t.typeName.text)
+            || (interfaces.has(t.typeName.text)
+              && kindOf(t.typeName.text) !== undefined)),
+      );
+    }
+  }
+  astTypeCache.set(name, result);
+  return result;
+};
+
+/** Interfaces declared in ast.d.ts that refine a generated node with brands */
+const isRefinement = (name: string) => {
+  const i = interfaces.get(name);
+  if (!i) return false;
+  const kind = kindOf(name);
+  return (
+    kind !== undefined
+    && !i.members.some((m) => memberNameOf(m) === "kind")
+    && heritageOf(i).some((h) => kindOf(h) === kind)
+  );
+};
+
+/** Direct sub-types of a base interface, generic node interfaces expanded */
+const subtypesOf = (base: string): string[] =>
+  [...interfaces]
+    .filter(([name, i]) => heritageOf(i).includes(base) && !isRefinement(name))
+    .flatMap(([name, i]) => {
+      if (i.typeParameters === undefined) return [name];
+      // KeywordTypeNode<TKind extends KeywordTypeSyntaxKind = ...>
+      const param = i.typeParameters[0];
+      assert(param.constraint, `${name} type parameter`);
+      return expandKinds(param.constraint.getText()).map((kind) =>
+        instanceName(name, kind),
+      );
+    });
+
+/** Generic instances reachable by name, e.g. AnyKeyword -> KeywordTypeNode */
+const genericInstances = new Map<string, { generic: string; kind: string }>();
+for (const [name, i] of interfaces) {
+  if (i.typeParameters === undefined || name === "Token") continue;
+  const param = i.typeParameters[0];
+  if (!param.constraint || kindOf(name) !== param.name.text) continue;
+  for (const kind of expandKinds(param.constraint.getText())) {
+    genericInstances.set(instanceName(name, kind), { generic: name, kind });
+  }
+}
+
+function visitType(name: string): void {
+  if (visited.has(name)) return;
+  visited.add(name);
+
+  const instance = genericInstances.get(name);
+  if (instance) {
+    addNode(name, instance.kind, instance.generic);
     return;
   }
 
-  const int = interfaces.find((i) => i.name.text === name);
-  if (!int) {
-    const type = types.find((t) => t.name.text === name);
-    assert(type);
-    if (ts.isUnionTypeNode(type.type)) {
-      visitEnumWithValues(
+  const alias = aliases.get(name);
+  if (alias) {
+    const t = alias.type;
+    if (isUnionTypeNode(t)) {
+      addUnion(
         name,
-        type.type.types.map((el) => {
-          assert(ts.isTypeReferenceNode(el));
+        t.types.map((el) => {
+          assert(isTypeReferenceNode(el), `${name}: ${el.getText()}`);
           return el.getText();
         }),
       );
-    } else if (ts.isTypeReferenceNode(type.type)) {
-      const typeName = type.type.typeName.getText();
-      if (
-        ["ModifierToken", "PunctuationToken", "KeywordToken", "Token"].includes(
-          typeName,
-        )
-      ) {
-        assert(type.type.typeArguments?.length === 1);
-        const arg = type.type.typeArguments[0];
-        assert(ts.isTypeReferenceNode(arg));
-        const argName = arg.typeName.getText();
-        outputParts.push({ name, kind: argName });
-        visitType(argName);
-        allLinks.push([name, argName]);
-      } else {
-        outputParts.push(`export type ${name} = ${typeName};`);
-        visitType(typeName);
-        allLinks.push([name, typeName]);
-      }
+    } else if (isTypeReferenceNode(t) && t.typeArguments !== undefined) {
+      // Token<SyntaxKind.AsteriskToken>, Token<BinaryOperator>
+      assert(t.typeArguments.length === 1, name);
+      addNode(name, t.typeArguments[0].getText(), t.typeName.getText());
+    } else if (isTypeReferenceNode(t)) {
+      addUnion(name, [t.getText()]);
     } else {
-      throw new Error(`Unexpected type ${type.type.kind} for ${name}`);
+      throw new Error(`Unexpected alias ${name} = ${t.getText()}`);
     }
     return;
   }
 
-  const props = typeChecker.getTypeAtLocation(int).getApparentProperties();
-  const kind = props.find((p) => p.name === "kind" && p !== baseKind);
-  if (!kind) {
-    visitEnum(name);
-    return;
+  assert(interfaces.has(name), `Unknown type ${name}`);
+  const kind = kindOf(name);
+  if (kind === undefined) {
+    const values = subtypesOf(name);
+    assert(values.length > 0, `${name} has no subtypes`);
+    addUnion(name, values);
+  } else {
+    addNode(name, kind);
   }
-  assert(kind.valueDeclaration);
-  assert(ts.isPropertySignature(kind.valueDeclaration));
-  assert(kind.valueDeclaration.type);
-  if (ts.isUnionTypeNode(kind.valueDeclaration.type)) {
-    visitEnum(name);
-    return;
-  }
-  assert(ts.isTypeReferenceNode(kind.valueDeclaration.type));
-
-  const allMembers: ts.TypeElement[] = [];
-  const links: string[] = [];
-  for (const p of props) {
-    if (p === kind) continue;
-    if (baseProps.includes(p)) continue;
-    if (/_\w+Brand/.test(p.name)) continue;
-    if (p.name === "parent") continue;
-    assert(p.valueDeclaration);
-    if (p.valueDeclaration.getFullText().includes("/** @deprecated */")) {
-      continue;
-    }
-    if (ts.isPropertySignature(p.valueDeclaration)) {
-      let m = p.valueDeclaration;
-      if (!ts.isIdentifier(m.name)) {
-        throw new Error(
-          `Unexpected name kind ${m.name.kind} for ${p.name} in ${name}`,
-        );
-      }
-      assert(m.type);
-      if (
-        ts.isTypeReferenceNode(m.type)
-        && ts.isIdentifier(m.type.typeName)
-        && m.type.typeName.escapedText === "Token"
-      ) {
-        assert(m.type.typeArguments?.length === 1);
-        const arg = m.type.typeArguments[0];
-        assert(ts.isTypeReferenceNode(arg));
-        allMembers.push(
-          ts.factory.createPropertySignature(
-            m.modifiers,
-            m.name,
-            m.questionToken,
-            ts.factory.createTypeReferenceNode("Token", [
-              arg,
-              ts.factory.createTypeReferenceNode(name),
-            ]),
-          ),
-        );
-        const argName = arg.typeName.getText();
-        visitType(argName);
-        allLinks.push([name, argName]);
-      } else {
-        if (
-          ts.isTypeReferenceNode(m.type)
-          && m.type.typeArguments?.length === 1
-          && m.type.typeArguments[0].getText() === "T"
-        ) {
-          // ObjectLiteralExpressionBase.properties
-          const resolvedType = typeChecker.getTypeOfSymbolAtLocation(p, int);
-          const typeNode = typeChecker.typeToTypeNode(
-            resolvedType,
-            undefined,
-            undefined,
-          )!;
-          m = ts.factory.createPropertySignature(
-            m.modifiers,
-            m.name,
-            m.questionToken,
-            typeNode,
-          );
-        }
-        allMembers.push(m);
-        const handleRef = (typeRef: ts.TypeReferenceNode) => {
-          if (ts.isQualifiedName(typeRef.typeName)) {
-            assert(ts.isIdentifier(typeRef.typeName.left));
-            assert(typeRef.typeName.left.text === "SyntaxKind");
-            return;
-          }
-          const typeName = typeRef.typeName.text;
-          if (typeName === "NodeArray") {
-            assert(typeRef.typeArguments?.length === 1);
-            handleType(typeRef.typeArguments[0]);
-            return;
-          } else {
-            assert(!typeRef.typeArguments);
-          }
-          if (!importedTypes.includes(typeName)) links.push(typeName);
-        };
-        const handleType = (typeNode: ts.TypeNode) => {
-          if (ts.isTypeReferenceNode(typeNode)) {
-            handleRef(typeNode);
-          } else if (ts.isUnionTypeNode(typeNode)) {
-            for (const type of typeNode.types) handleType(type);
-          } else if (ts.isIntersectionTypeNode(typeNode)) {
-            for (const type of typeNode.types) handleType(type);
-          } else if (ts.isTypeLiteralNode(typeNode)) {
-            for (const member of typeNode.members) {
-              if (ts.isPropertySignature(member) && member.type) {
-                handleType(member.type);
-              } else {
-                throw new Error(
-                  `Unexpected member kind ${
-                    member.kind
-                  } in ${member.getText()} for ${name}`,
-                );
-              }
-            }
-          } else if (ts.isTypeOperatorNode(typeNode)) {
-            if (ts.isTypeReferenceNode(typeNode.type)) {
-              handleRef(typeNode.type);
-            } else if (
-              ts.isArrayTypeNode(typeNode.type)
-              && ts.isTypeReferenceNode(typeNode.type.elementType)
-            ) {
-              handleRef(typeNode.type.elementType);
-            } else {
-              throw new Error(
-                `Unexpected type ${
-                  typeNode.type.kind
-                } for ${name}.${m.name.getText()}`,
-              );
-            }
-          } else if (
-            typeNode.kind === ts.SyntaxKind.UndefinedKeyword
-            || typeNode.kind === ts.SyntaxKind.NeverKeyword
-            || typeNode.kind === ts.SyntaxKind.StringKeyword
-            || typeNode.kind === ts.SyntaxKind.BooleanKeyword
-          ) {
-            // no-op
-          } else {
-            throw new Error(
-              `Unexpected member kind ${
-                typeNode.kind
-              } in ${m.getText()} for ${name}`,
-            );
-          }
-        };
-        handleType(m.type!);
-      }
-    } else if (ts.isMethodSignature(p.valueDeclaration)) {
-      allMembers.push(p.valueDeclaration);
-    } else {
-      throw new Error(
-        `Unexpected declaration kind ${p.valueDeclaration.kind} for ${p.name} in ${name}`,
-      );
-    }
-  }
-
-  outputParts.push({
-    name,
-    kind: kind.valueDeclaration.type.getText(),
-    members: allMembers,
-  });
-  nodes.push(name);
-
-  for (const link of links) {
-    visitType(link);
-    allLinks.push([name, link]);
-  }
-};
-
-const visitEnum = (name: string) => {
-  const values = interfaces
-    .filter(
-      (i) =>
-        i.heritageClauses?.some((h) =>
-          h.types.some((t) => t.expression.getText() === name),
-        ) ?? false,
-    )
-    .map((i) => i.name.text)
-    .flatMap((n) => (n === "KeywordTypeNode" ? typeKeywordNames : [n]));
-  assert(values.length >= 2 || name === "ObjectLiteralExpressionBase");
-  visitEnumWithValues(name, values);
-};
-
-const visitEnumWithValues = (name: string, values: string[]): void => {
-  addEnum(name, values);
-  for (const valueName of values) {
-    visitType(valueName);
-    allLinks.push([name, valueName]);
-  }
-};
-const addEnum = (name: string, values: string[]): void => {
-  outputParts.push(`export type ${name} = ${values.join(" | ")};`);
-  enums.push({ name, values });
-};
+}
 
 visitType("SourceFile");
 
-outputParts.push(`
-interface Token<Kind extends SyntaxKind, Parent extends Node> extends Node {
-  readonly kind: Kind;
-  readonly parent: Parent;
-}`);
+/* Visitor entries: one node per SyntaxKind */
 
-const getParents = (name: string): Set<string> => {
+const kindToNode = new Map<string, string>();
+const nodeParts = outputParts.filter((p): p is NodePart => p.type === "node");
+for (const part of nodeParts) {
+  if (!part.kind.startsWith("SyntaxKind.")) continue; // Token<BinaryOperator>
+  const existing = kindToNode.get(part.kind);
+  // Refinements from ast.d.ts (JsxTagNamePropertyAccess) share the kind of a node
+  if (existing === undefined || isRefinement(existing)) {
+    kindToNode.set(part.kind, part.name);
+  } else {
+    assert(isRefinement(part.name), `${part.kind}: ${existing}, ${part.name}`);
+  }
+}
+const visitorNodes = [...kindToNode]
+  .map(([kind, node]) => ({ kind: kind.replace("SyntaxKind.", ""), node }))
+  .sort((a, b) => a.node.localeCompare(b.node));
+
+/* Parents */
+
+const getParents = (name: string, seen = new Set<string>()): Set<string> => {
   const parents = new Set<string>();
-  for (const link of allLinks) {
-    if (link[1] === name) {
-      if (nodes.includes(link[0])) {
-        parents.add(link[0]);
-      } else {
-        getParents(link[0]).forEach((p) => parents.add(p));
-      }
+  for (const [container, contained] of allLinks) {
+    if (contained !== name) continue;
+    if (nodes.has(container)) {
+      parents.add(container);
+    } else if (!seen.has(container)) {
+      seen.add(container);
+      getParents(container, seen).forEach((p) => parents.add(p));
     }
   }
   return parents;
 };
 
-const replaceWithEnums = (parents: Set<string>): Set<string> => {
-  for (const { name, values } of enums) {
-    if (values.every((v) => parents.has(v))) {
-      return replaceWithEnums(
-        new Set([name, ...[...parents].filter((p) => !values.includes(p))]),
-      );
+/** Flattened node names of a union */
+const unionNodes = (name: string, acc = new Set<string>()): Set<string> => {
+  if (nodes.has(name)) {
+    acc.add(name);
+    return acc;
+  }
+  const union = unions.find((u) => u.name === name);
+  if (union && !acc.has(`#${name}`)) {
+    acc.add(`#${name}`);
+    for (const v of union.values) unionNodes(v, acc);
+  }
+  return acc;
+};
+const unionNodeSets = unions
+  .map((u) => ({
+    name: u.name,
+    nodes: [...unionNodes(u.name)].filter((n) => !n.startsWith("#")),
+  }))
+  .filter((u) => u.nodes.length > 1)
+  // Biggest first, so that parents use the broadest category available
+  .sort((a, b) => b.nodes.length - a.nodes.length);
+
+/** Replace sets of parents by the unions that cover them */
+const compressParents = (parents: Set<string>): string[] => {
+  const remaining = new Set(parents);
+  const result: string[] = [];
+  for (const union of unionNodeSets) {
+    if (union.nodes.every((n) => remaining.has(n))) {
+      result.push(union.name);
+      for (const n of union.nodes) remaining.delete(n);
     }
   }
-  return parents;
+  return [...result, ...[...remaining].sort()];
 };
 
-const getParentsWithEnums = (name: string) => [
-  ...replaceWithEnums(getParents(name)),
-];
+const factorisedParents = new Map<string, string>(); // joined parents -> alias
+const factorisationOutput: string[] = [];
+for (const name of ["Expression", "TypeNode", "Statement"]) {
+  const joined = compressParents(getParents(name)).join(" | ");
+  factorisedParents.set(joined, `${name}Parent`);
+  factorisationOutput.push(`export type ${name}Parent = ${joined};`);
+}
+const getParentType = (name: string): string => {
+  const parents = compressParents(getParents(name));
+  assert(parents.length > 0, `${name} has no parent`);
+  const joined = parents.join(" | ");
+  return factorisedParents.get(joined) ?? joined;
+};
 
-const nodeParts = outputParts.filter(
-  (p): p is Exclude<typeof p, string> => typeof p !== "string",
-);
-nodes.sort();
-const visitorNodes = nodes
-  .filter(
-    (n) =>
-      /* These are defined types with narrow typing but without a specific SyntaxKind token  */
-      ![
-        "JSDocNamespaceDeclaration",
-        "NamespaceDeclaration",
-        "JsxTagNamePropertyAccess",
-      ].includes(n),
-  )
-  .map((node) => {
-    const part = nodeParts.find((p) => p.name === node)!;
-    return { kind: part.kind.replace("SyntaxKind.", ""), node };
-  });
+/* Output */
 
-outputParts.push(`
+let body = "";
+for (const part of outputParts) {
+  if (part.type === "union") {
+    body += `export type ${part.name} = ${part.values.join(" | ")};\n`;
+  } else {
+    const parent =
+      part.name === "SourceFile"
+        ? "// parent is actually undefined, see comment for NullNode\nreadonly parent: NullNode;"
+        : `readonly parent: ${getParentType(part.name)};`;
+    body += `export interface ${part.name} extends Node {
+  readonly kind: ${part.kind};
+  ${parent}
+  ${nodeMembers.get(part.name)!.join("\n  ")}
+}\n`;
+  }
+}
+body += `
 /*
  * This node doesn't exist, it just here so that SourceFile.parent is
- * defined for compatibility with base types and is not ts.Node to keep
+ * defined for compatibility with base types and is not Node to keep
  * narrowing working on node.parent.kind
  */
 export interface NullNode extends Node {
   readonly kind: SyntaxKind.NullKeyword;
   readonly parent: NullNode;
 }
-`);
 
-outputParts.push(`
-export type AnyNode = ${nodes.join(" | ")};
-`);
+export type AnyNode = ${[...nodes].sort().join(" | ")};
 
-outputParts.push("\n/* Enums here just for factorisation */");
-for (const enumWithLotOfParents of [
-  "Expression",
-  "TypeNode",
-  "Modifier",
-  "Statement",
-  "LeftHandSideExpression",
-]) {
-  addEnum(
-    `${enumWithLotOfParents}Parent`,
-    getParentsWithEnums(enumWithLotOfParents),
-  );
-}
+/* Unions here just for factorisation */
+${factorisationOutput.join("\n")}
 
-outputParts.push(`
 export type Visitor<Data = undefined> = {
 ${visitorNodes
   .flatMap((n) => [
@@ -411,37 +419,44 @@ ${visitorNodes
     `  ${n.kind}_exit?(context: Context<Data>, node: ${n.node}): void`,
   ])
   .join("\n")}
-};`);
+};
+`;
 
-let typesOutput = "";
-for (const part of outputParts) {
-  if (typeof part === "string") {
-    typesOutput += `${part}\n`;
-  } else {
-    typesOutput += `export interface ${part.name} extends Node { 
-  readonly kind: ${part.kind};
-  ${
-    part.name === "SourceFile"
-      ? "// parent is actually undefined, see comment for NullNode\n"
-        + "readonly parent: NullNode;"
-      : `readonly parent: ${getParentsWithEnums(part.name).join(" | ")}`
-  }
-  ${
-    part.members
-      ?.map((m) => printer.printNode(ts.EmitHint.Unspecified, m, sourceFile))
-      .join("\n") ?? ""
-  }
-}\n`;
-  }
-}
+// Types used in members that are not AST nodes, imported from the TS package
+const declared = new Set([
+  ...outputParts.map((p) => p.name),
+  ...factorisedParents.values(),
+  "NullNode",
+  "AnyNode",
+  "Visitor",
+]);
+const typesText = [...nodeMembers.values(), nodeParts.map((p) => p.kind)]
+  .flat()
+  .join("\n");
+const used = new Set(
+  typesText
+    .replaceAll(/\/\/.*|\/\*[^]*?\*\//g, "")
+    .replaceAll(/SyntaxKind\.\w+/g, "SyntaxKind")
+    .match(/\b[A-Z_]\w*\b/g),
+);
+const builtins = new Set(["Generator", "Readonly", "ReadonlyArray", "Record"]);
+const imported = [...used]
+  .filter((n) => !declared.has(n) && !builtins.has(n) && !/^_\w+Brand$/.test(n))
+  .concat("Node", "NodeArray", "SyntaxKind")
+  .sort();
+
+const header = `/* Generated by scripts/codegen.ts from typescript/ast declarations */
+/\* tsl-ignore */
+import type { ${[...new Set(imported)].join(", ")} } from "typescript/ast";
+import type { Context } from "./types.ts";
+
+`;
 
 const writeOrCheck = (path: string, content: string) => {
   if (process.argv.includes("--check")) {
     if (readFileSync(path, "utf-8") !== content) {
-      console.error(
-        `File ${path} is not up to date. Run bun codegen to update`,
-      );
-      process.exit(1);
+      console.error(`File ${path} is not up to date. Run codegen to update`);
+      process.exitCode = 1;
     } else {
       console.log(`File ${path} is up to date`);
     }
@@ -453,7 +468,7 @@ const writeOrCheck = (path: string, content: string) => {
 writeOrCheck(
   "src/ast.ts",
   (
-    await format("src/ast.ts", typesOutput, {
+    await format("src/ast.ts", header + body, {
       parser: "typescript",
       printWidth: 125,
     })
@@ -463,7 +478,7 @@ writeOrCheck(
 writeOrCheck(
   "src/visitorEntries.ts",
   `/* Generated */
-import { SyntaxKind } from "typescript";
+import { SyntaxKind } from "typescript/ast";
 import type { AST } from "./types.ts";
 
 export const visitorEntries: [number, keyof AST.Visitor][] = [
@@ -471,3 +486,5 @@ ${visitorNodes.map((n) => `  [SyntaxKind.${n.kind}, "${n.kind}"],`).join("\n")}
 ];
 `,
 );
+
+api.close();

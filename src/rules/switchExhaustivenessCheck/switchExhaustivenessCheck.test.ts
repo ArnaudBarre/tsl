@@ -1059,7 +1059,7 @@ switch (value) {
         errors: [
           {
             message: messages.switchIsNotExhaustive({
-              missingCases: 'undefined | null | 1 | "1"',
+              missingCases: 'undefined | null | "1" | 1',
             }),
             line: 3,
             column: 9,
@@ -1073,9 +1073,9 @@ switch (value) {
     break;
   case null:
     break;
-  case 1:
-    break;
   case "1":
+    break;
+  case 1:
     break;
 }
       `,
@@ -1380,7 +1380,7 @@ switch (value) {
         errors: [
           {
             message: messages.switchIsNotExhaustive({
-              missingCases: "true | 1",
+              missingCases: "1 | true",
             }),
             line: 3,
             column: 9,
@@ -1392,9 +1392,9 @@ declare const value: boolean | 1;
 switch (value) {
   case false:
     break;
-  case true:
-    break;
   case 1:
+    break;
+  case true:
     break;
 }
       `,
@@ -1597,7 +1597,7 @@ switch (day) {
           {
             message: messages.switchIsNotExhaustive({
               missingCases:
-                '"Tuesday" | "Wednesday" | "Thursday" | "Friday" | (... 2 more)',
+                '"Friday" | "Saturday" | "Sunday" | "Thursday" | (... 2 more)',
             }),
             line: 14,
             column: 9,
@@ -1620,17 +1620,17 @@ let result = 0;
 switch (day) {
   case 'Monday':
     break;
-  case "Tuesday":
-    break;
-  case "Wednesday":
-    break;
-  case "Thursday":
-    break;
   case "Friday":
     break;
   case "Saturday":
     break;
   case "Sunday":
+    break;
+  case "Thursday":
+    break;
+  case "Tuesday":
+    break;
+  case "Wednesday":
     break;
 }
       `,
@@ -1746,7 +1746,7 @@ function test(value: Union): number {
         errors: [
           {
             message: messages.switchIsNotExhaustive({
-              missingCases: "true | 1",
+              missingCases: "1 | true",
             }),
             line: 9,
             column: 11,
@@ -1764,9 +1764,9 @@ function test(value: Union): number {
   switch (value) {
     case 'a':
       return 1;
-    case true:
-      break;
     case 1:
+      break;
+    case true:
       break;
   }
 }
@@ -1833,7 +1833,7 @@ switch (day) {
           {
             message: messages.switchIsNotExhaustive({
               missingCases:
-                '"Monday" | "Tuesday" | "Wednesday" | "Thursday" | (... 3 more)',
+                '"Friday" | "Monday" | "Saturday" | "Sunday" | (... 3 more)',
             }),
             line: 13,
             column: 9,
@@ -1853,19 +1853,19 @@ type Day =
 const day = 'Monday' as Day;
 
 switch (day) {
-  case "Monday":
-    break;
-  case "Tuesday":
-    break;
-  case "Wednesday":
-    break;
-  case "Thursday":
-    break;
   case "Friday":
+    break;
+  case "Monday":
     break;
   case "Saturday":
     break;
   case "Sunday":
+    break;
+  case "Thursday":
+    break;
+  case "Tuesday":
+    break;
+  case "Wednesday":
     break;
 }
       `,

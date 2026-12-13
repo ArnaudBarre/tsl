@@ -1,4 +1,5 @@
-import ts, { SyntaxKind } from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import type { Type } from "typescript/sync";
 import type { Expression } from "../../ast.ts";
 import type { Context } from "../../types.ts";
 import { defineRule } from "../_utils/index.ts";
@@ -53,16 +54,16 @@ export const noArrayDelete = defineRule(() => ({
   },
 }));
 
-function isUnderlyingTypeArray(context: Context, type: ts.Type): boolean {
-  const predicate = (t: ts.Type): boolean =>
+function isUnderlyingTypeArray(context: Context, type: Type): boolean {
+  const predicate = (t: Type): boolean =>
     context.checker.isArrayType(t) || context.checker.isTupleType(t);
 
-  if (type.isUnion()) {
-    return type.types.every(predicate);
+  if (type.isUnionType()) {
+    return type.getTypes().every(predicate);
   }
 
-  if (type.isIntersection()) {
-    return type.types.some(predicate);
+  if (type.isIntersectionType()) {
+    return type.getTypes().some(predicate);
   }
 
   return predicate(type);

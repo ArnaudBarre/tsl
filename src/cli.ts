@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import { parseArgs } from "node:util";
-import ts from "typescript";
+import { API, type Diagnostic, type Program } from "typescript/sync";
 import type { SourceFile } from "./ast.ts";
 import {
   displayFilename,
+  type DiagnosticMessageChain,
+  flattenDiagnosticMessageText,
   formatDiagnostics,
   type TSLDiagnostic,
 } from "./formatDiagnostic.ts";
@@ -30,61 +32,66 @@ if (values.timing) {
 }
 
 const programStart = performance.now();
-const formatErrorDiagnostics = (diagnostics: ts.Diagnostic[]) =>
-  ts.formatDiagnostics(diagnostics, {
-    getCanonicalFileName: (f) => f,
-    getCurrentDirectory: process.cwd,
-    getNewLine: () => "\n",
-  });
-const cwd = process.cwd();
-const fileParsingDiagnostics: ts.Diagnostic[] = [];
+const api = new API({ cwd: process.cwd() });
 
-const programs: {
-  program: ts.Program;
-  host: { getNewLine: () => string };
-  configFile: string;
-}[] = [];
+const toChain = (d: Diagnostic): DiagnosticMessageChain => ({
+  messageText: d.text,
+  next: d.messageChain?.map(toChain),
+});
+
+const programs: { program: Program; configFile: string }[] = [];
+const configErrors: Diagnostic[] = [];
 
 function addProject(configFile: string) {
-  const result = ts.getParsedCommandLineOfConfigFile(configFile, undefined, {
-    onUnRecoverableConfigFileDiagnostic: (diag) => {
-      fileParsingDiagnostics.push(diag);
-    },
-    fileExists: fs.existsSync,
-    getCurrentDirectory: () => cwd,
-    readDirectory: ts.sys.readDirectory,
-    readFile: (file) => fs.readFileSync(file, "utf-8"),
-    useCaseSensitiveFileNames: ts.sys.useCaseSensitiveFileNames,
-  });
-  if (!result) {
-    console.log(formatErrorDiagnostics(fileParsingDiagnostics));
-    process.exit(1);
+  const parsed = api.parseConfigFile(configFile);
+  if (parsed.errors.length) {
+    configErrors.push(...parsed.errors);
+    return;
   }
-  if (result.errors.length) {
-    console.log(formatErrorDiagnostics(result.errors));
-    process.exit(1);
-  }
-  const host = ts.createCompilerHost(result.options, true);
   programs.push({
-    program: ts.createProgram({
-      rootNames: result.fileNames,
-      options: result.options,
-      projectReferences: result.projectReferences,
-      host,
+    program: api.createProgram(parsed.fileNames, parsed.options, {
+      projectReferences: parsed.projectReferences,
     }),
-    host,
     configFile,
   });
-  if (result.projectReferences !== undefined) {
-    for (const projectReference of result.projectReferences) {
-      addProject(projectReference.path);
-    }
+  for (const projectReference of parsed.projectReferences ?? []) {
+    addProject(projectReference.path);
   }
 }
 
 addProject(values.project ?? "./tsconfig.json");
 
-let diagnostics: TSLDiagnostic[] = [];
+const toTSLDiagnostic = (
+  d: Diagnostic,
+  getFile: (fileName: string) => SourceFile | undefined,
+): TSLDiagnostic => {
+  // An empty source means the default "TS" prefix
+  const name = `${d.source === undefined || d.source === "" ? "TS" : d.source}${d.code}`;
+  const message = flattenDiagnosticMessageText(toChain(d), "\n");
+  const relatedInformation = d.relatedInformation?.map((r) => {
+    const file = r.fileName === undefined ? undefined : getFile(r.fileName);
+    return {
+      file,
+      start: file ? r.pos : undefined,
+      length: file ? r.end - r.pos : undefined,
+      messageText: toChain(r),
+    };
+  });
+  const file = d.fileName === undefined ? undefined : getFile(d.fileName);
+  if (!file) return { file: undefined, name, message, relatedInformation };
+  return {
+    file,
+    name,
+    message,
+    relatedInformation,
+    start: d.pos,
+    length: d.end - d.pos,
+  };
+};
+
+const diagnostics: TSLDiagnostic[] = configErrors.map((d) =>
+  toTSLDiagnostic(d, () => undefined),
+);
 let allTimingMaps:
   | { Rule: Record<string, number>; File: Record<string, number> }
   | undefined;
@@ -99,19 +106,24 @@ if (values.timing) {
   }
 }
 
-for (const { program, configFile, host } of programs) {
+for (const { program, configFile } of programs) {
   if (values.timing && programs.length > 1) {
     console.log(`Linting ${configFile}`);
   }
+  const sourceFiles = new Map<string, SourceFile>();
+  const getFile = (fileName: string) => {
+    let file = sourceFiles.get(fileName);
+    if (!file) {
+      file = program.getSourceFile(fileName) as SourceFile | undefined;
+      if (file) sourceFiles.set(fileName, file);
+    }
+    return file;
+  };
+
   const configStart = performance.now();
   const { config } = await loadConfig(program.getCurrentDirectory());
   const { lint, allRules, aggregate, getUnusedIgnoreComments, timingMaps } =
-    await initRules(
-      () => program,
-      config ?? { rules: core.all() },
-      values.timing,
-      true,
-    );
+    initRules(program, config ?? { rules: core.all() }, values.timing, true);
   if (values.timing) {
     console.log(
       `Config with ${allRules.size} ${
@@ -120,91 +132,80 @@ for (const { program, configFile, host } of programs) {
     );
   }
 
-  const typecheckStart = performance.now();
+  // TS diagnostics, grouped by file to interleave them with lint reports
+  const tsDiagnostics = new Map<string | undefined, TSLDiagnostic[]>();
   if (!values["lint-only"]) {
-    diagnostics.push(
-      ...ts.getPreEmitDiagnostics(program).map((d): TSLDiagnostic => {
-        const message = ts.flattenDiagnosticMessageText(
-          d.messageText,
-          host.getNewLine(),
-        );
-        const name = `TS${d.code}`;
-        if (!d.file) {
-          return { file: undefined, name, message };
-        }
-        return {
-          file: d.file,
-          name,
-          message,
-          start: d.start!,
-          length: d.length!,
-        };
-      }),
-    );
-
+    const typecheckStart = performance.now();
+    const seen = new Set<string>();
+    for (const d of [
+      ...program.getConfigFileParsingDiagnostics(),
+      ...program.getProgramDiagnostics(),
+      ...program.getGlobalDiagnostics(),
+      ...program.getSyntacticDiagnostics(),
+      ...program.getSemanticDiagnostics(),
+    ]) {
+      const key = `${d.fileName ?? ""}:${d.pos}:${d.code}:${d.text}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const tslDiagnostic = toTSLDiagnostic(d, getFile);
+      const fileName = tslDiagnostic.file?.fileName;
+      let fileDiagnostics = tsDiagnostics.get(fileName);
+      if (!fileDiagnostics) {
+        fileDiagnostics = [];
+        tsDiagnostics.set(fileName, fileDiagnostics);
+      }
+      fileDiagnostics.push(tslDiagnostic);
+    }
     if (values.timing) {
       console.log(`Typecheck: ${displayTiming(typecheckStart)}`);
     }
   }
+  diagnostics.push(...(tsDiagnostics.get(undefined) ?? []));
+  tsDiagnostics.delete(undefined);
 
   const lintStart = performance.now();
-
-  const files = program.getSourceFiles();
-
-  const onReport = (
-    sourceFile: ts.SourceFile,
+  const toReport = (
+    sourceFile: SourceFile,
     r: Report,
-    currentIdx: number | undefined,
-  ) => {
-    if (currentIdx === undefined) {
-      const lastTsDiagnostic = diagnostics.findLastIndex(
-        (d) => d.file === sourceFile,
-      );
-      if (lastTsDiagnostic !== -1) {
-        currentIdx = lastTsDiagnostic + 1;
-      } else {
-        const sortIdx = diagnostics.findIndex((d, i) => {
-          const previousFile = i === 0 ? undefined : diagnostics[i - 1].file;
-          return (
-            d.file !== undefined
-            && sourceFile.fileName < d.file.fileName
-            && (previousFile === undefined
-              || sourceFile.fileName > previousFile.fileName)
-          );
-        });
-        currentIdx = sortIdx === -1 ? diagnostics.length : sortIdx;
-      }
-    } else {
-      currentIdx++;
-    }
-    diagnostics.splice(currentIdx, 0, {
+  ): TSLDiagnostic & { file: SourceFile } => {
+    const start = "node" in r ? r.node.getStart() : r.start;
+    const end = "node" in r ? r.node.getEnd() : r.end;
+    return {
       file: sourceFile,
       name: r.type === "rule" ? r.rule.name : "tsl-unused-ignore",
       message: r.message,
-      start: "node" in r ? r.node.getStart() : r.start,
-      length:
-        "node" in r ? r.node.getEnd() - r.node.getStart() : r.end - r.start,
-    });
-    return currentIdx;
+      start,
+      length: end - start,
+    };
   };
 
-  for (const it of files) {
-    let currentIdx: number | undefined = undefined;
-    lint(it as unknown as SourceFile, (r) => {
-      currentIdx = onReport(it, r, currentIdx);
-    });
+  const files = program
+    .getSourceFileNames()
+    .filter((f) => !program.getSourceFileMetadata(f)?.isDefaultLibrary)
+    .sort();
+  const reportsByFile = new Map<string, TSLDiagnostic[]>();
+  for (const fileName of files) {
+    const sourceFile = getFile(fileName)!;
+    const fileReports: TSLDiagnostic[] = [];
+    reportsByFile.set(fileName, fileReports);
+    lint(sourceFile, (r) => fileReports.push(toReport(sourceFile, r)));
   }
-
   for (const [sourceFile, reports] of aggregate()) {
-    for (const report of reports) {
-      onReport(sourceFile, report, undefined);
-    }
+    const fileReports = reportsByFile.get(sourceFile.fileName)!;
+    for (const r of reports) fileReports.push(toReport(sourceFile, r));
   }
-
-  for (const it of files) {
-    for (const report of getUnusedIgnoreComments(it)) {
-      onReport(it, report, undefined);
+  for (const fileName of files) {
+    const sourceFile = getFile(fileName)!;
+    const fileReports = reportsByFile.get(fileName)!;
+    for (const r of getUnusedIgnoreComments(sourceFile)) {
+      fileReports.push(toReport(sourceFile, r));
     }
+    diagnostics.push(...(tsDiagnostics.get(fileName) ?? []), ...fileReports);
+    tsDiagnostics.delete(fileName);
+  }
+  // TS errors in files that were not listed (default libraries)
+  for (const fileDiagnostics of tsDiagnostics.values()) {
+    diagnostics.push(...fileDiagnostics);
   }
 
   if (values.timing) {
@@ -225,6 +226,8 @@ for (const { program, configFile, host } of programs) {
     }
   }
 }
+
+api.close();
 
 if (diagnostics.length > 0) {
   console.log(formatDiagnostics(diagnostics));
@@ -263,5 +266,5 @@ if (globalThis.__type_lint_profile_session) {
 }
 
 if (diagnostics.length > 0) {
-  process.exit(1);
+  process.exitCode = 1;
 }
