@@ -1,6 +1,6 @@
 {
   "name": "tsl",
-  "version": "2.0.0",
+  "version": "2.0.0-alpha.1",
   "private": true,
   "description": "An extension of tsc for type-aware linting, on the TypeScript 7 API",
   "license": "MIT",
